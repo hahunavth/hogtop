@@ -101,7 +101,10 @@ fn engine(folder: &Path, respond: impl Fn(&str) -> Vec<u8> + Send + 'static) -> 
             let mut stream = stream.unwrap();
             let mut request_line = String::new();
             let mut reader = BufReader::new(&stream);
-            reader.read_line(&mut request_line).unwrap();
+            // A socket probe connects and closes without a request.
+            if reader.read_line(&mut request_line).unwrap_or(0) == 0 {
+                continue;
+            }
             loop {
                 let mut header = String::new();
                 reader.read_line(&mut header).unwrap();
@@ -192,9 +195,10 @@ fn container_cpu_is_the_cpu_time_between_two_reads_over_their_read_times() {
     });
 
     let mut reader = DockerReader::default();
-    let (_, first) = reader.read(&socket).unwrap();
+    let socket = [socket];
+    let first = reader.read(&socket).unwrap().containers;
     assert_eq!(first[0].cpu_percent, 0.0);
-    let (_, second) = reader.read(&socket).unwrap();
+    let second = reader.read(&socket).unwrap().containers;
     assert_eq!(second[0].cpu_percent, 50.0);
 }
 
@@ -226,10 +230,11 @@ fn a_restarted_container_gets_its_new_start_time() {
     });
 
     let mut reader = DockerReader::default();
+    let socket = [socket];
     reader.read(&socket).unwrap();
-    let (_, before) = reader.read(&socket).unwrap();
+    let before = reader.read(&socket).unwrap().containers;
     assert_eq!(before[0].started_at, UnixMillis(1_795_852_800_000));
-    let (_, after) = reader.read(&socket).unwrap();
+    let after = reader.read(&socket).unwrap().containers;
     assert_eq!(after[0].started_at, UnixMillis(1_795_856_401_800));
 }
 
@@ -246,9 +251,10 @@ fn a_compose_project_is_one_workload_owned_by_its_working_dirs_worktree() {
     let folder = tempfile::tempdir().unwrap();
     let socket = fake_engine(folder.path());
 
-    let (vm, containers) = DockerReader::default().read(&socket).unwrap();
+    let reading = DockerReader::default().read(&[socket]).unwrap();
+    let containers = reading.containers;
     assert_eq!(
-        vm,
+        reading.vm,
         DockerVm {
             cpus: 8,
             memory: Bytes(8_326_709_248)
@@ -293,9 +299,13 @@ fn a_compose_project_is_one_workload_owned_by_its_working_dirs_worktree() {
 fn an_engine_that_is_not_there_is_an_error_not_a_panic() {
     let folder = tempfile::tempdir().unwrap();
     let missing = folder.path().join("docker.sock");
-    assert!(DockerReader::default().read(&missing).is_err());
-    let reason = find_socket(std::slice::from_ref(&missing)).unwrap_err();
-    assert!(reason.contains(&missing.display().to_string()), "{reason}");
+    let reason = DockerReader::default()
+        .read(std::slice::from_ref(&missing))
+        .unwrap_err();
+    assert!(
+        format!("{reason:#}").contains(&missing.display().to_string()),
+        "{reason:#}"
+    );
 }
 
 fn write_context(docker_config: &Path, name: &str, host: &str) {
@@ -330,9 +340,9 @@ fn the_socket_comes_from_docker_host_then_the_context_then_the_defaults() {
         vec![
             PathBuf::from("/env/docker.sock"),
             PathBuf::from("/ctx/docker.sock"),
+            PathBuf::from("/var/run/docker.sock"),
             home.path().join(".orbstack/run/docker.sock"),
             home.path().join(".docker/run/docker.sock"),
-            PathBuf::from("/var/run/docker.sock"),
         ]
     );
 }
@@ -344,7 +354,7 @@ fn endpoints_that_are_not_unix_sockets_are_skipped() {
     write_context(&docker_config, "remote", "ssh://builder");
 
     let candidates = socket_candidates(Some("tcp://10.0.0.2:2375"), &docker_config, home.path());
-    assert_eq!(candidates[0], home.path().join(".orbstack/run/docker.sock"));
+    assert_eq!(candidates[0], PathBuf::from("/var/run/docker.sock"));
     assert_eq!(candidates.len(), 3);
 }
 
@@ -370,15 +380,23 @@ fn the_default_context_and_a_missing_config_fall_through_to_the_defaults() {
 }
 
 #[test]
-fn the_first_candidate_that_exists_wins() {
+fn the_first_candidate_that_accepts_a_connection_wins() {
     let folder = tempfile::tempdir().unwrap();
-    let candidates: Vec<PathBuf> = ["one.sock", "two.sock", "three.sock"]
-        .iter()
-        .map(|name| folder.path().join(name))
-        .collect();
-    std::fs::write(&candidates[1], "").unwrap();
-    std::fs::write(&candidates[2], "").unwrap();
-    assert_eq!(find_socket(&candidates), Ok(candidates[1].clone()));
+    let missing = folder.path().join("missing.sock");
+    // The socket file of an engine that stopped: it exists and refuses connections.
+    let stale = folder.path().join("stale.sock");
+    drop(UnixListener::bind(&stale).unwrap());
+    let live = fake_engine(folder.path());
+    let later = folder.path().join("later.sock");
+    let _later = UnixListener::bind(&later).unwrap();
+
+    let candidates = [missing, stale, live.clone(), later];
+    let deadline = Instant::now() + Duration::from_secs(5);
+    assert_eq!(find_socket(&candidates, deadline).unwrap(), live);
+    assert_eq!(
+        DockerReader::default().read(&candidates).unwrap().socket,
+        live
+    );
 }
 
 /// Reads each request, then answers with `response` one byte at a time,
@@ -431,9 +449,13 @@ fn frozen_engine(folder: &Path) -> (PathBuf, mpsc::Receiver<String>) {
         for stream in listener.incoming() {
             let stream = stream.unwrap();
             let mut request_line = String::new();
-            BufReader::new(&stream)
+            if BufReader::new(&stream)
                 .read_line(&mut request_line)
-                .unwrap();
+                .unwrap_or(0)
+                == 0
+            {
+                continue;
+            }
             let path = request_line.split(' ').nth(1).unwrap_or_default();
             sender.send(path.to_owned()).unwrap();
             open.push(stream);
@@ -452,8 +474,8 @@ fn a_frozen_engine_costs_one_read_then_the_reader_backs_off() {
         backoff: Duration::from_secs(3_600),
     });
 
-    assert!(reader.read(&socket).is_err());
-    let paused = reader.read(&socket).unwrap_err();
+    assert!(reader.read(std::slice::from_ref(&socket)).is_err());
+    let paused = reader.read(std::slice::from_ref(&socket)).unwrap_err();
     assert!(format!("{paused:#}").contains("next try in"), "{paused:#}");
 
     // The engine handles connections in order, so once it reports this
@@ -486,6 +508,6 @@ fn a_read_ends_when_its_budget_is_spent_though_each_request_is_in_time() {
         backoff: Duration::from_secs(3_600),
     });
 
-    let error = reader.read(&socket).unwrap_err();
+    let error = reader.read(&[socket]).unwrap_err();
     assert!(http::timed_out(&error), "{error:#}");
 }

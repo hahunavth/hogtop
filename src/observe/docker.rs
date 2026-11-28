@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, bail};
+use anyhow::{Context, anyhow, bail};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
@@ -33,9 +33,10 @@ pub struct Container {
 }
 
 /// Where to look for the engine's socket, in order: `DOCKER_HOST`, the current
-/// Docker context, then the default paths of OrbStack, Docker Desktop and
-/// Linux. An endpoint that is not a Unix socket (`tcp://`, `ssh://`) is
-/// skipped, because hogtop observes this machine.
+/// Docker context, then `/var/run/docker.sock`, which the Docker CLI's
+/// `default` context uses, then the sockets OrbStack and Docker Desktop keep
+/// in the home folder. An endpoint that is not a Unix socket (`tcp://`,
+/// `ssh://`) is skipped, because hogtop observes this machine.
 pub fn socket_candidates(
     docker_host: Option<&str>,
     docker_config: &Path,
@@ -47,9 +48,9 @@ pub fn socket_candidates(
         .chain(context_socket(docker_config))
         .collect();
     candidates.extend([
+        PathBuf::from("/var/run/docker.sock"),
         home.join(".orbstack/run/docker.sock"),
         home.join(".docker/run/docker.sock"),
-        PathBuf::from("/var/run/docker.sock"),
     ]);
     candidates
 }
@@ -66,19 +67,29 @@ pub fn default_socket_candidates() -> Vec<PathBuf> {
     socket_candidates(docker_host.as_deref(), &docker_config, &home)
 }
 
-/// The first candidate that exists.
-pub fn find_socket(candidates: &[PathBuf]) -> Result<PathBuf, String> {
-    candidates
-        .iter()
-        .find(|candidate| candidate.exists())
-        .cloned()
-        .ok_or_else(|| {
-            let tried: Vec<String> = candidates
-                .iter()
-                .map(|candidate| candidate.display().to_string())
-                .collect();
-            format!("no Docker socket at {}", tried.join(", "))
-        })
+/// The first candidate that accepts a connection by `deadline`. A socket file
+/// that a stopped engine left behind refuses it, so the next candidate gets a turn.
+pub fn find_socket(candidates: &[PathBuf], deadline: Instant) -> anyhow::Result<PathBuf> {
+    let mut tried = Vec::new();
+    let mut any_timed_out = false;
+    for candidate in candidates {
+        match http::connect(
+            candidate,
+            deadline.min(Instant::now() + http::CONNECT_TIMEOUT),
+        ) {
+            Ok(_) => return Ok(candidate.clone()),
+            Err(error) => {
+                any_timed_out |= http::timed_out(&error);
+                tried.push(format!("{} ({})", candidate.display(), error.root_cause()));
+            }
+        }
+    }
+    let message = format!("no Docker engine answered at {}", tried.join(", "));
+    Err(if any_timed_out {
+        anyhow::Error::new(http::TimedOut).context(message)
+    } else {
+        anyhow!(message)
+    })
 }
 
 fn unix_path(host: &str) -> Option<PathBuf> {
@@ -314,6 +325,14 @@ impl Default for Limits {
     }
 }
 
+/// One read of the engine.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reading {
+    pub socket: PathBuf,
+    pub vm: DockerVm,
+    pub containers: Vec<Container>,
+}
+
 /// Reads the engine, keeping each container's CPU counter between reads.
 #[derive(Default)]
 pub struct DockerReader {
@@ -334,10 +353,11 @@ impl DockerReader {
         }
     }
 
-    /// The engine's VM limits and its running containers with their use. A
-    /// read that runs out of time pauses reads for [`Limits::backoff`], so a
-    /// frozen engine costs one bounded wait, not one on every tick.
-    pub fn read(&mut self, socket: &Path) -> anyhow::Result<(DockerVm, Vec<Container>)> {
+    /// The engine at the first candidate that accepts a connection: its VM
+    /// limits and its running containers with their use. A read that runs out
+    /// of time pauses reads for [`Limits::backoff`], so a frozen engine costs
+    /// one bounded wait, not one on every tick.
+    pub fn read(&mut self, candidates: &[PathBuf]) -> anyhow::Result<Reading> {
         let now = Instant::now();
         if let Some(until) = self.paused_until.filter(|until| now < *until) {
             bail!(
@@ -345,7 +365,8 @@ impl DockerReader {
                 (until - now).as_secs() + 1
             );
         }
-        let result = self.pass(socket, now + self.limits.pass);
+        let end = now + self.limits.pass;
+        let result = find_socket(candidates, end).and_then(|socket| self.pass(socket, end));
         self.paused_until = match &result {
             Err(error) if http::timed_out(error) => Some(Instant::now() + self.limits.backoff),
             _ => None,
@@ -353,9 +374,9 @@ impl DockerReader {
         result
     }
 
-    fn pass(&mut self, socket: &Path, end: Instant) -> anyhow::Result<(DockerVm, Vec<Container>)> {
+    fn pass(&mut self, socket: PathBuf, end: Instant) -> anyhow::Result<Reading> {
         let request = self.limits.request;
-        let get = |path: &str| http::get(socket, path, end.min(Instant::now() + request));
+        let get = |path: &str| http::get(&socket, path, end.min(Instant::now() + request));
         let vm = parse_info(&get("/info")?)?;
         let mut containers = parse_containers(&get("/containers/json")?)?;
         let mut seen = HashMap::new();
@@ -395,7 +416,11 @@ impl DockerReader {
         }
         self.previous = seen;
         self.started = started;
-        Ok((vm, containers))
+        Ok(Reading {
+            socket,
+            vm,
+            containers,
+        })
     }
 }
 

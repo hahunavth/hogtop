@@ -15,8 +15,9 @@ use sysinfo::{ProcessesToUpdate, System};
 pub use agents::{AGENTS, AgentRow, agent_kind};
 pub use attribute::{Attribution, ProcessTable, attribute};
 pub use docker::{
-    Container, CpuReading, DockerReader, Limits, Stats, cpu_percent, default_socket_candidates,
-    find_socket, parse_containers, parse_info, parse_started_at, parse_stats, socket_candidates,
+    Container, CpuReading, DockerReader, Limits, Reading, Stats, cpu_percent,
+    default_socket_candidates, find_socket, parse_containers, parse_info, parse_started_at,
+    parse_stats, socket_candidates,
 };
 pub use heavy::{HEAVY, HeavyRow, Matches, heavy_label};
 pub use process::Proc;
@@ -52,26 +53,26 @@ impl Observer {
             docker: DockerReader::default(),
         };
         process::refresh_all(&mut observer.system);
-        if let Ok(socket) = find_socket(&default_socket_candidates()) {
-            // The first read only sets the CPU counters; a failure shows in `observe`.
-            let _ = observer.docker.read(&socket);
-        }
+        // The first read only sets the CPU counters; a failure shows in `observe`.
+        let _ = observer.docker.read(&default_socket_candidates());
         Ok(observer)
     }
 
     pub fn observe(&mut self) -> Snapshot {
         process::refresh_all(&mut self.system);
         let at = now();
-        let read = find_socket(&default_socket_candidates()).and_then(|socket| {
-            let (vm, containers) = self
-                .docker
-                .read(&socket)
-                .map_err(|error| format!("{error:#}"))?;
-            Ok((socket, vm, containers))
-        });
-        let (docker, containers) = match read {
-            Ok((socket, vm, containers)) => (DockerReach::Reached { socket, vm }, containers),
-            Err(reason) => (DockerReach::NotReached { reason }, Vec::new()),
+        let (docker, containers) = match self.docker.read(&default_socket_candidates()) {
+            Ok(Reading {
+                socket,
+                vm,
+                containers,
+            }) => (DockerReach::Reached { socket, vm }, containers),
+            Err(error) => (
+                DockerReach::NotReached {
+                    reason: format!("{error:#}"),
+                },
+                Vec::new(),
+            ),
         };
         let table = ProcessTable::new(process::table(&self.system));
         let mut worktrees = Worktrees::default();
