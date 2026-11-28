@@ -64,6 +64,7 @@ Each guarantee has a test that runs in CI on macOS and Linux.
 - A slot stays held until every process of the command has exited. The command's processes inherit the lock file, so the kernel frees the slot only after the last of them exits, including after a `kill -9`. heavy 0.1.2 fails this check. In a test on 2026-11-28, a killed wrapper freed its slot at once while the job kept running outside the cap.
 - A `hogtop` call inside a held slot runs at once, so a nested call never deadlocks.
 - A wait that reaches `--max-wait` exits with code 75 and keeps its place in the line for 10 minutes.
+- A command from a person goes ahead of every waiting agent command. A command is from a person when no agent process is among its ancestors. Agent commands keep first-come order among themselves.
 
 ## Data model
 
@@ -80,6 +81,7 @@ Workload    the processes and containers of one command or one Compose project,
 Sample      CPU, resident memory, and process count of one Workload at one time
 Holder      pool, budget points, Owner, label, since, liveness rule
 Waiter      ticket, pool, points, Owner, place in line, since
+              (the Owner decides the class: person or agent)
 ```
 
 The liveness rule of a Holder is one of these:
@@ -92,6 +94,56 @@ Owner resolution uses two facts that were checked on the machine above:
 
 - A process belongs to the agent session of its nearest ancestor that is an agent process. One observed chain was `yes`, `zsh`, `claude`, `zsh`, `login`, and the orchestrator app.
 - A Compose container carries the label `com.docker.compose.project.working_dir`. The git top-level folder of that path is the worktree.
+
+## Queue mechanics
+
+Two shapes were considered.
+
+| Shape | Cost above 1 point | Order and priority | Kept place after exit 75 |
+| --- | --- | --- | --- |
+| One lock file per slot, as in heavy | Two jobs that each need 2 points can each take 1 and wait forever | No order, because the kernel decides who gets a free lock | Not possible, because nothing outlives the process |
+| One state file plus one liveness lock per holder and per waiter | One decision admits the whole cost | The state file holds the line | The waiter record stays in the state file |
+
+hogtop uses the second shape.
+
+- `state.json` lists holders and waiters. A process locks `state.lock` with `flock` only while it reads and writes `state.json`, so the lock is held for less than a millisecond.
+- Each holder and each waiter keeps an exclusive `flock` on its own file in `live/`. Another process tests liveness with a non-blocking `flock` on that file. If the lock succeeds, the owner of the file is gone, and the record is removed.
+- The wrapper passes its holder lock to the command without close-on-exec. Every child inherits the lock, so the holder stays alive until the last process of the command exits.
+- Admission is a pure function from the state, the live set, and the time to a list of decisions. Waiters are ordered by class first, person before agent, and then by arrival. Only the head of the line is admitted, and it is admitted only when its full cost fits. Small jobs never pass a large job at the head, so a large job cannot starve.
+- A waiter polls `state.json`. It starts at 20 ms and backs off to 250 ms.
+- A waiter that reaches `--max-wait` marks its record `kept_until = now + 10 min` and exits with 75. A later call with the same owner, folder, and command takes that record back, along with its place in the line. The caller does not pass a ticket.
+- `HOGTOP_HELD` in the environment marks a nested call. A nested call runs at once and takes nothing.
+- The state lives in `$HOGTOP_HOME`, or by default in a per-user folder on a local file system.
+
+## Observation
+
+Two shapes were considered.
+
+| Shape | Cost per sample | Dependencies |
+| --- | --- | --- |
+| Run `ps`, `lsof`, and `docker` and parse their output | `lsof` alone takes seconds on a busy machine | The docker CLI |
+| Read the process table through `sysinfo`, and call the Docker Engine API over its Unix socket | One pass over the process table | None at run time |
+
+hogtop uses the second shape.
+
+- The agent of a process is the nearest ancestor whose executable name is in a table of agent kinds. The table is data, so a new agent is one row.
+- The worktree of a process is the nearest folder at or above its cwd that has a `.git` file or folder. Results are cached by folder.
+- The Docker socket comes from `DOCKER_HOST`, then from the current Docker context, then from the default socket paths.
+- A Workload is the process tree under one heavy command, or the containers of one Compose project. A process that matches no heavy command counts toward its agent session only.
+
+## Code layout
+
+One crate builds the binary, and its library holds every module so tests can reach them.
+
+```
+src/model.rs     the types of the data model, shared by every module
+src/machine.rs   cores, memory, swap
+src/observe/     process table, owner resolution, Docker, workload grouping
+src/queue/       state file, locks, the admission function
+src/run.rs       the wrapper: worker variables, spawn, signals, exit code
+src/view/        the live view and --once output
+src/cli.rs       argument parsing
+```
 
 ## Commands
 
@@ -114,9 +166,9 @@ hogtop init                           print setup for the agents found on this m
 
 v0.1 has the view and a plain queue.
 
-- **In v0.1.** The live view and `--once --json` on macOS and Linux. Owners for Claude Code, Codex, and opencode sessions, for worktrees, and for Compose projects. The view marks idle stacks, work that skipped the queue, and runs with many workers. `hogtop -- <command>` with budget points, nesting, `--max-wait`, and worker variables.
-- **In v0.2.** `hold --while` and `hold --compose`, a memory and swap gate, `hogtop init` with agent hooks, and Windows.
-- **Later.** A measure class that waits for an empty machine, and priority for the person's own commands.
+- **In v0.1.** The live view and `--once --json` on macOS and Linux. Owners for Claude Code, Codex, and opencode sessions, for worktrees, and for Compose projects. The view marks idle stacks, work that skipped the queue, and runs with many workers. `hogtop -- <command>` with budget points, nesting, `--max-wait`, worker variables, and priority for a person's commands. The view only reads in v0.1.
+- **In v0.2.** `hold --while` and `hold --compose`, a memory and swap gate, `hogtop init` with agent hooks, a key in the view that stops an idle Compose stack after the person confirms, and Windows.
+- **Later.** A measure class that waits for an empty machine.
 
 v0.2 is the first release published to package registries, so the first published version has both the view and the queue.
 
@@ -134,8 +186,3 @@ v0.2 is the first release published to package registries, so the first publishe
 - `tests/queue_race.rs` starts 50 jobs on 2 slots and checks that the overlap never exceeds 2. It also kills a holder with `kill -9` and checks that a nested call runs at once.
 - Owner resolution has tests on recorded process trees and container lists. They run without Docker.
 - `bench/` replays the measurement above with three agent sessions that start test suites together. It records wall time and peak load with and without hogtop. The README shows these numbers.
-
-## Open questions
-
-- Should the view offer to stop an idle Compose stack after the person confirms?
-- Should the person's own commands go ahead of agent commands in v0.1?
