@@ -49,11 +49,11 @@ If `mise exec` reports that `.mise.toml` is not trusted, run `mise trust .mise.t
 
 The runner does six things:
 
-1. It reads the available memory.
+1. It reads the 1-minute load baseline and the available memory.
 2. It builds hogtop and the suite in release mode, through `mise` when that is installed.
 3. It reads the core count from the suite's `--cpus`, the same source hogtop uses.
 4. It creates a temporary `HOGTOP_HOME`, so the bench queue never meets the queue on your machine.
-5. It runs four rounds of two runs. The runner waits between runs until the 1-minute load falls near its starting value, for at most 120 s.
+5. It runs four rounds of two runs. The runner waits between runs until the 1-minute load falls back to the baseline, for at most 120 s.
 6. It prints a Markdown table and writes the raw samples to `bench/results/bench-<UTC time>.json`. Git ignores that folder.
 
 Each session gets a clean environment. The runner drops `HOGTOP_*` and the worker variables, so a queue that wraps the bench cannot make the inner calls skip the line. Both modes run the same command in the same environment; the worker count differs because plain mode uses the core count minus one and hogtop sets `HOGTOP_CPUS`.
@@ -75,6 +75,6 @@ A run that reaches `--timeout` is stopped, and the runner reports it as timed ou
 A result means something only when the bench is the heaviest work on the machine.
 
 - Stop other heavy work for the duration: builds, test runs, other agents, and Docker Compose stacks. A bench that runs beside them is a smoke test.
-- The bench waits between runs until the 1-minute load falls near its starting value, for at most 120 s. It prints one warning when the machine stays busy; the result then includes other work.
+- The bench waits between runs until the 1-minute load falls back to the baseline it read before the build, for at most 120 s. It prints one warning when the machine stays busy; the result then includes other work.
 - Run one bench at a time. Two benches queue against each other and measure the queue.
 - On a laptop, keep the power connected. Battery mode can lower the clock while a round runs.

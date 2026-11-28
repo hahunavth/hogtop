@@ -210,9 +210,9 @@ def main() -> int:
         raise SystemExit("rounds, work and timeout must be positive")
     if args.memory_mb is not None and args.memory_mb < 1:
         raise SystemExit("memory_mb must be positive")
+    baseline = os.getloadavg()[0]
     memory = memory_mib()
     hogtop, suite = build()
-    baseline = os.getloadavg()[0]
     cores = int(_run(str(suite), "--cpus").strip())
     machine = {"platform": platform.platform(), "cores": cores,
                "memory_total_mib": round(memory["total"], 1),
