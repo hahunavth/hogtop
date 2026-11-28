@@ -7,7 +7,6 @@ description = "Shows which coding agent is using your machine, and makes their h
 license = "Apache-2.0"
 readme = "README.md"
 repository = "https://github.com/hahunavth/hogtop"
-homepage = "https://github.com/hahunavth/hogtop"
 keywords = ["agents", "worktree", "docker-compose", "top", "queue"]
 categories = ["command-line-utilities", "development-tools"]
 include = [
