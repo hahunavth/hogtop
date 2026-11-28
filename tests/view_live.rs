@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
-use crossterm::event::{Event, KeyCode, KeyEvent};
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use hogtop::model::{Bytes, Pid, UnixMillis};
 use hogtop::observe::Proc;
 use hogtop::view::live::{App, Events, Pane, Source, run};
@@ -96,6 +96,13 @@ fn char_key(character: char) -> Option<Event> {
     key(KeyCode::Char(character))
 }
 
+fn ctrl_c() -> Option<Event> {
+    Some(Event::Key(KeyEvent::new(
+        KeyCode::Char('c'),
+        KeyModifiers::CONTROL,
+    )))
+}
+
 fn play(script: Vec<Option<Event>>) -> (App<Fixture>, Terminal<TestBackend>, u32) {
     let (fixture, samples) = Fixture::new();
     let mut app = App::new(fixture, true);
@@ -128,6 +135,13 @@ fn reversed(terminal: &Terminal<TestBackend>, y: u16) -> bool {
 fn q_quits_and_esc_quits() {
     play(vec![char_key('q')]);
     play(vec![key(KeyCode::Esc)]);
+}
+
+#[test]
+fn ctrl_c_quits_from_any_pane() {
+    play(vec![ctrl_c()]);
+    play(vec![char_key('?'), ctrl_c()]);
+    play(vec![char_key('j'), key(KeyCode::Enter), ctrl_c()]);
 }
 
 #[test]

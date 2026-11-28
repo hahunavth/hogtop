@@ -253,6 +253,7 @@ The view only reads the queue. `queue::read_line` takes `state.lock` shared, onl
 | Key | Does |
 | --- | --- |
 | `q`, Esc | Quit. Esc first closes an open pane. |
+| Ctrl-C | Quit, from any pane. |
 | ↑ ↓, `j` `k` | Select a row. |
 | Enter | Open or close the details of the selected row: the process chain from the agent down to the workload's root (`claude → zsh → pnpm → nx → vitest`), its cwd and command line, the member pids or containers, and the queue holder of a queued workload. |
 | `s` | Sort by CPU or by memory. |

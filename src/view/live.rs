@@ -3,7 +3,7 @@
 use std::io;
 use std::time::{Duration, Instant};
 
-use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind};
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::Frame;
 use ratatui::Terminal;
 use ratatui::backend::Backend;
@@ -117,6 +117,9 @@ impl<S: Source> App<S> {
 
     pub fn on_key(&mut self, key: KeyEvent) -> Flow {
         match key.code {
+            KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                return Flow::Quit;
+            }
             KeyCode::Char('q') => return Flow::Quit,
             KeyCode::Esc if self.pane == Pane::None => return Flow::Quit,
             KeyCode::Esc => self.pane = Pane::None,
@@ -238,7 +241,7 @@ impl<S: Source> App<S> {
             Sort::Cpu => "cpu",
             Sort::Memory => "mem",
         };
-        let keys = format!("q quit  ↑↓ select  enter details  s sort: {sort}  ? help");
+        let keys = format!("q quit  ctrl-c quit  ↑↓ select  enter details  s sort: {sort}  ? help");
         frame.render_widget(Paragraph::new(fit(&keys, width)), keys_area);
     }
 
@@ -253,6 +256,7 @@ impl<S: Source> App<S> {
 
 const HELP: &str = "\
 q, Esc    quit (Esc first closes this pane)
+ctrl-c    quit from any pane
 ↑ ↓ j k   select a row
 Enter     details of the selected row
 s         sort by CPU or by memory
