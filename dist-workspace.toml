@@ -14,7 +14,6 @@ targets = [
 installers = ["shell", "npm", "homebrew"]
 tap = "hahunavth/homebrew-tap"
 publish-jobs = ["./publish-crates", "./publish-npm", "./publish-homebrew"]
-pr-run-mode = "plan"
 github-attestations = true
 
 [dist.github-custom-runners]
