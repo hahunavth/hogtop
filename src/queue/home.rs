@@ -2,8 +2,10 @@
 //! waiter in `live/`.
 
 use std::collections::HashSet;
+use std::ffi::CString;
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{ErrorKind, Write};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
@@ -36,7 +38,8 @@ pub struct Snapshot {
 
 impl Home {
     /// `HOGTOP_HOME`, else a per-user folder. Creates it with mode 0700, and
-    /// refuses a symbolic link and a folder another user owns.
+    /// refuses a symbolic link, a folder another user owns, and a network file
+    /// system.
     pub fn locate() -> anyhow::Result<Self> {
         let root = std::env::var_os("HOGTOP_HOME")
             .map(PathBuf::from)
@@ -48,6 +51,7 @@ impl Home {
                 .with_context(|| format!("cannot create {}", parent.display()))?;
         }
         create_own_folder(&root)?;
+        refuse_network_file_system(&root)?;
         create_own_folder(&root.join("live"))?;
         Ok(Self { root })
     }
@@ -215,6 +219,47 @@ fn create_own_folder(path: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `flock` on a network file system does not see the locks of other machines,
+/// and on some it fails or is emulated, so the budget could be overrun.
+fn refuse_network_file_system(path: &Path) -> anyhow::Result<()> {
+    let c_path = CString::new(path.as_os_str().as_bytes())?;
+    // SAFETY: statfs reads the path and only writes into `found`.
+    let mut found: libc::statfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statfs(c_path.as_ptr(), &mut found) } != 0 {
+        return Err(std::io::Error::last_os_error())
+            .with_context(|| format!("cannot read the file system of {}", path.display()));
+    }
+    if let Some(kind) = network_file_system(&found) {
+        bail!(
+            "{} is on a network file system ({kind}), where flock cannot hold the budget; set HOGTOP_HOME to a local folder",
+            path.display()
+        );
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn network_file_system(found: &libc::statfs) -> Option<&'static str> {
+    // The magic numbers of `statfs(2)`. The field's width differs between
+    // targets; the low 32 bits hold the number on all of them.
+    match found.f_type as u32 {
+        0x6969 => Some("nfs"),
+        0x517B => Some("smb"),
+        0xFF53_4D42 => Some("cifs"),
+        0xFE53_4D42 => Some("smb2"),
+        _ => None,
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn network_file_system(found: &libc::statfs) -> Option<&'static str> {
+    // SAFETY: the kernel writes a NUL-terminated name into the array.
+    let name = unsafe { std::ffi::CStr::from_ptr(found.f_fstypename.as_ptr()) };
+    ["nfs", "smbfs", "afpfs", "webdav"]
+        .into_iter()
+        .find(|kind| name.to_bytes() == kind.as_bytes())
+}
+
 fn default_root() -> PathBuf {
     let per_user = if cfg!(target_os = "macos") {
         std::env::var_os("TMPDIR")
@@ -227,5 +272,36 @@ fn default_root() -> PathBuf {
             "/tmp/hogtop-{}",
             rustix::process::getuid().as_raw()
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file_system(kind: &str) -> libc::statfs {
+        // SAFETY: statfs is a plain C struct; all zeroes is a valid value.
+        let mut found: libc::statfs = unsafe { std::mem::zeroed() };
+        #[cfg(target_os = "linux")]
+        {
+            found.f_type = match kind {
+                "nfs" => 0x6969,
+                "cifs" => 0xFF53_4D42_u32 as _,
+                _ => 0xEF53,
+            };
+        }
+        #[cfg(not(target_os = "linux"))]
+        for (to, from) in found.f_fstypename.iter_mut().zip(kind.bytes()) {
+            *to = from as _;
+        }
+        found
+    }
+
+    #[test]
+    fn network_file_systems_are_told_from_local_ones() {
+        assert_eq!(network_file_system(&file_system("nfs")), Some("nfs"));
+        #[cfg(target_os = "linux")]
+        assert_eq!(network_file_system(&file_system("cifs")), Some("cifs"));
+        assert_eq!(network_file_system(&file_system("apfs")), None);
     }
 }
