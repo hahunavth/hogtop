@@ -318,7 +318,9 @@ fn group_rows(view: &View, group: &Group, columns: &Columns, out: &mut Out) {
             ),
         );
     }
-    if let (Some(other), Some(pid)) = (&group.other, pid) {
+    if let (Some(other), Some(pid)) = (&group.other, pid)
+        && !group.workloads.is_empty()
+    {
         let name = format!("  other processes ({})", other.totals.processes);
         out.row(
             RowKey::Other(pid),

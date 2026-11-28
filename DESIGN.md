@@ -220,7 +220,7 @@ q quit  ↑↓ select  enter details  s sort: cpu  ? help
 ```
 
 - **Header.** Line 1 has the core count, the 1-minute load average, the CPU of the whole machine, and memory and swap, used of total. The CPU comes from the machine's global CPU use over the sample window, not from the rows. Line 2 has the Docker engine, named from its socket's path, and its container count, or why it was not reached. Then the queue: points held of the budget, and how many callers wait, or `busy` when another process held the lock. The budget is the smallest among the live records and this shell's own.
-- **Sessions.** One row per agent session: kind, pid, and worktree, with the session's totals. Its heavy workloads are indented below it, each with its process count, then one `other processes (N)` row for the rest of its processes. Sessions are sorted, and so are the workloads inside a session.
+- **Sessions.** One row per agent session: kind, pid, and worktree, with the session's totals. Its heavy workloads are indented below it, each with its process count, then, when it has workloads, one `other processes (N)` row for the rest of its processes. Sessions are sorted, and so are the workloads inside a session.
 - **You.** Heavy workloads with no agent ancestor form a group named `you`. The person's other processes stay in `unowned`.
 - **Worktree names.** A worktree shows its folder name, or `parent/name` when another worktree on the screen has the same folder name. A workload in another worktree than its session's shows its own after a `·`.
 - **Compose stacks** are a group of their own, one row per project: the project and its worktree.

@@ -248,6 +248,21 @@ fn only_notes_are_coloured_red_for_skipped_queue_and_yellow_for_idle_and_workers
 }
 
 #[test]
+fn a_session_with_no_workloads_shows_no_other_processes_row() {
+    let mut snapshot = snapshot();
+    snapshot
+        .workloads
+        .retain(|workload| workload.owner.agent.is_none());
+    let text = plain(&screen(&view_of(&snapshot, line(), Sort::Cpu), 100), false);
+    assert!(!text.contains("other processes"), "{text}");
+    let codex = text
+        .lines()
+        .find(|line| line.starts_with("codex 200"))
+        .unwrap();
+    assert!(codex.contains("5%") && codex.contains("100M"), "{codex}");
+}
+
+#[test]
 fn a_session_with_no_worktree_shows_a_dash() {
     let mut snapshot = snapshot();
     snapshot.sessions[1].worktree = None;
