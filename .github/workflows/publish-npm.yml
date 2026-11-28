@@ -37,4 +37,4 @@ jobs:
             echo "::error::No npm package artifact in this release."
             exit 1
           fi
-          npm publish --access public --provenance npm/*-npm-package.tar.gz
+          npm publish --access public --provenance ./npm/*-npm-package.tar.gz
