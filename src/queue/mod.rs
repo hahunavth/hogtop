@@ -12,7 +12,7 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use anyhow::bail;
+use anyhow::Context;
 use serde::{Deserialize, Serialize};
 
 use crate::model::{
@@ -101,12 +101,7 @@ impl Queue {
         let now = now();
         let mut snapshot = locked.read()?;
         let kept = snapshot
-            .records
-            .iter()
-            .filter_map(|record| match record {
-                Record::Waiter(waiter) => Some(waiter),
-                Record::Holder(_) => None,
-            })
+            .waiters()
             .filter(|waiter| {
                 matches!(waiter.state, WaitState::Kept { until } if until > now)
                     && waiter.owner == request.owner
@@ -161,9 +156,7 @@ impl Queue {
         if let Turn::Admitted(share) = self.pass(&locked, &snapshot, &mut place, now)? {
             return Ok(Waited::Admitted(place, share));
         }
-        let Some(waiter) = snapshot.waiter(place.ticket) else {
-            bail!("the queue lost ticket {}", place.ticket.0)
-        };
+        let waiter = snapshot.waiter(place.ticket)?;
         let until = UnixMillis(now.0 + KEEP_PLACE_FOR.as_millis() as u64);
         locked.write(&Record::Waiter(Waiter {
             state: WaitState::Kept { until },
@@ -189,9 +182,7 @@ impl Queue {
             match decision {
                 Decision::Drop(ticket) => locked.remove(*ticket),
                 &Decision::Admit(ticket, points) if ticket == place.ticket => {
-                    let Some(waiter) = snapshot.waiter(ticket) else {
-                        bail!("the queue lost ticket {}", ticket.0)
-                    };
+                    let waiter = snapshot.waiter(ticket)?;
                     let holder = Holder {
                         ticket,
                         pool: waiter.pool.clone(),
@@ -216,9 +207,7 @@ impl Queue {
         if let Some(turn) = turn {
             return Ok(turn);
         }
-        if snapshot.waiter(place.ticket).is_none() {
-            bail!("the queue lost ticket {}", place.ticket.0)
-        }
+        snapshot.waiter(place.ticket)?;
         let ahead = pass
             .waiting
             .iter()
@@ -231,11 +220,17 @@ impl Queue {
 }
 
 impl Snapshot {
-    fn waiter(&self, ticket: Ticket) -> Option<&Waiter> {
-        self.records.iter().find_map(|record| match record {
-            Record::Waiter(waiter) if waiter.ticket == ticket => Some(waiter),
-            _ => None,
+    fn waiters(&self) -> impl Iterator<Item = &Waiter> {
+        self.records.iter().filter_map(|record| match record {
+            Record::Waiter(waiter) => Some(waiter),
+            Record::Holder(_) => None,
         })
+    }
+
+    fn waiter(&self, ticket: Ticket) -> anyhow::Result<&Waiter> {
+        self.waiters()
+            .find(|waiter| waiter.ticket == ticket)
+            .with_context(|| format!("the queue lost ticket {}", ticket.0))
     }
 }
 
