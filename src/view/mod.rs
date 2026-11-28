@@ -1,5 +1,7 @@
 //! The live view and the `--once` output.
 
+pub mod model;
+
 use anyhow::bail;
 
 use crate::cli::Format;
