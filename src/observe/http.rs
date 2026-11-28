@@ -63,8 +63,8 @@ pub fn get(socket: &Path, path: &str, deadline: Instant) -> anyhow::Result<Vec<u
     Ok(response.body)
 }
 
-/// Connects, or gives up at `deadline` or after [`CONNECT_TIMEOUT`],
-/// whichever comes first. std has no connect timeout for Unix sockets, so a
+/// Connects, or gives up at `deadline` or after 250 ms, whichever comes
+/// first. std has no connect timeout for Unix sockets, so a
 /// thread connects while this one waits; when it gives up, the thread ends
 /// with the connect and drops the stream.
 pub fn connect(socket: &Path, deadline: Instant) -> anyhow::Result<UnixStream> {
