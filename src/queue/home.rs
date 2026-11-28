@@ -1,20 +1,37 @@
-//! The queue's folder: `state.json`, `state.lock`, and one liveness file per
-//! ticket in `live/`.
+//! The queue's folder: `state.lock`, and one record file per holder and per
+//! waiter in `live/`.
 
+use std::collections::HashSet;
 use std::fs::{self, DirBuilder, File, OpenOptions};
-use std::io::ErrorKind;
+use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
-use rustix::fs::{FlockOperation, flock};
+use rustix::fs::{FlockOperation, flock, fsync};
 
 use crate::model::Ticket;
 
-use super::State;
+use super::Record;
 
 pub struct Home {
     root: PathBuf,
+}
+
+/// `state.lock`, held. Records are read and written only through it, so each
+/// read-decide-write pass sees records that no other pass is changing.
+pub struct Locked<'home> {
+    home: &'home Home,
+    _lock: File,
+}
+
+/// The records on disk, read under `state.lock`.
+pub struct Snapshot {
+    pub records: Vec<Record>,
+    /// The tickets whose file some process keeps locked.
+    pub locked: HashSet<Ticket>,
+    /// One more than the highest ticket on disk.
+    pub next_ticket: Ticket,
 }
 
 impl Home {
@@ -36,57 +53,122 @@ impl Home {
         Ok(Self { root })
     }
 
-    pub fn state_path(&self) -> PathBuf {
-        self.root.join("state.json")
+    /// The file that holds the ticket's record. Its exclusive `flock` is the
+    /// record's liveness.
+    pub fn record_path(&self, ticket: Ticket) -> PathBuf {
+        self.root.join("live").join(format!("{}.json", ticket.0))
     }
 
-    fn live_path(&self, ticket: Ticket) -> PathBuf {
-        self.root.join("live").join(ticket.0.to_string())
-    }
-
-    /// Runs `change` on the state while holding `state.lock`, and writes the
-    /// state back when it changed.
-    pub fn update<T>(
-        &self,
-        change: impl FnOnce(&mut State) -> anyhow::Result<T>,
-    ) -> anyhow::Result<T> {
-        let lock = open_private(&self.root.join("state.lock"))?;
+    pub fn lock(&self) -> anyhow::Result<Locked<'_>> {
+        let lock = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .mode(0o600)
+            .open(self.root.join("state.lock"))
+            .context("cannot open state.lock")?;
         flock(&lock, FlockOperation::LockExclusive).context("cannot lock state.lock")?;
-        let path = self.state_path();
-        let before = read_state(&path)?;
-        let mut state = before.clone();
-        let out = change(&mut state)?;
-        if state != before {
-            let temporary = self.root.join("state.json.tmp");
-            fs::write(&temporary, serde_json::to_vec(&state)?)?;
-            fs::rename(&temporary, &path)?;
+        Ok(Locked {
+            home: self,
+            _lock: lock,
+        })
+    }
+}
+
+impl Locked<'_> {
+    /// Reads every record. A file that cannot be read costs that one record:
+    /// it is removed with a warning, and the rest of the queue goes on.
+    pub fn read(&self) -> anyhow::Result<Snapshot> {
+        let live = self.home.root.join("live");
+        let mut snapshot = Snapshot {
+            records: Vec::new(),
+            locked: HashSet::new(),
+            next_ticket: Ticket(0),
+        };
+        let entries =
+            fs::read_dir(&live).with_context(|| format!("cannot read {}", live.display()))?;
+        for entry in entries {
+            let path = entry?.path();
+            match file_kind(&path) {
+                Some(FileKind::Record(ticket)) => {
+                    snapshot.next_ticket = snapshot.next_ticket.max(Ticket(ticket.0 + 1));
+                    match read_record(&path, ticket) {
+                        Ok((record, locked)) => {
+                            if locked {
+                                snapshot.locked.insert(ticket);
+                            }
+                            snapshot.records.push(record);
+                        }
+                        Err(error) => {
+                            eprintln!("hogtop: dropping {}: {error:#}", path.display());
+                            let _ = fs::remove_file(&path);
+                        }
+                    }
+                }
+                // Only a pass writes a temporary file, and passes take turns,
+                // so one seen here was left by a pass that died.
+                Some(FileKind::Temporary) => {
+                    let _ = fs::remove_file(&path);
+                }
+                None => {}
+            }
         }
-        Ok(out)
+        Ok(snapshot)
     }
 
-    /// Opens the ticket's liveness file and locks it. Every process that
-    /// inherits the returned file keeps the ticket alive.
-    pub fn take_live(&self, ticket: Ticket) -> anyhow::Result<File> {
-        let file = open_private(&self.live_path(ticket))?;
+    /// Writes the record to a temporary file, locks and syncs it, and renames
+    /// it over the ticket's file, so the record never shows unlocked or half
+    /// written. The returned file holds the lock; dropping it leaves the
+    /// record unlocked, as a kept place is.
+    pub fn write(&self, record: &Record) -> anyhow::Result<File> {
+        let path = self.home.record_path(record.ticket());
+        let temporary = path.with_extension("tmp");
+        let mut file = OpenOptions::new()
+            .create(true)
+            .truncate(true)
+            .write(true)
+            .mode(0o600)
+            .open(&temporary)
+            .with_context(|| format!("cannot open {}", temporary.display()))?;
         flock(&file, FlockOperation::NonBlockingLockExclusive)
-            .with_context(|| format!("ticket {} is held by another process", ticket.0))?;
+            .with_context(|| format!("cannot lock {}", temporary.display()))?;
+        file.write_all(&serde_json::to_vec(record)?)?;
+        fsync(&file).with_context(|| format!("cannot sync {}", temporary.display()))?;
+        fs::rename(&temporary, &path)
+            .with_context(|| format!("cannot write {}", path.display()))?;
         Ok(file)
     }
 
-    /// A ticket is live while some process keeps the lock on its file. Any
-    /// error other than a free lock counts as live, so a doubt never admits
-    /// more than the budget.
-    pub fn is_live(&self, ticket: Ticket) -> bool {
-        match File::open(self.live_path(ticket)) {
-            Ok(file) => flock(&file, FlockOperation::NonBlockingLockExclusive).is_err(),
-            Err(error) => error.kind() != ErrorKind::NotFound,
-        }
+    pub fn remove(&self, ticket: Ticket) {
+        let _ = fs::remove_file(self.home.record_path(ticket));
     }
+}
 
-    pub fn remove_live(&self, ticket: Ticket) {
-        // A file left behind costs nothing: the next owner of the ticket reuses it.
-        let _ = fs::remove_file(self.live_path(ticket));
+enum FileKind {
+    Record(Ticket),
+    Temporary,
+}
+
+fn file_kind(path: &Path) -> Option<FileKind> {
+    let ticket = path.file_stem()?.to_str()?.parse().ok().map(Ticket)?;
+    match path.extension()?.to_str()? {
+        "json" => Some(FileKind::Record(ticket)),
+        "tmp" => Some(FileKind::Temporary),
+        _ => None,
     }
+}
+
+/// The record, and whether some process keeps its file locked. An error other
+/// than a free lock counts as locked, so a doubt never admits more than the
+/// budget.
+fn read_record(path: &Path, ticket: Ticket) -> anyhow::Result<(Record, bool)> {
+    let file = File::open(path)?;
+    let locked = flock(&file, FlockOperation::NonBlockingLockExclusive).is_err();
+    let record: Record = serde_json::from_reader(&file).context("not a record")?;
+    if record.ticket() != ticket {
+        bail!("it holds the record of ticket {}", record.ticket().0);
+    }
+    Ok((record, locked))
 }
 
 fn default_root() -> PathBuf {
@@ -101,24 +183,5 @@ fn default_root() -> PathBuf {
             "/tmp/hogtop-{}",
             rustix::process::getuid().as_raw()
         )),
-    }
-}
-
-fn open_private(path: &Path) -> anyhow::Result<File> {
-    OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .mode(0o600)
-        .open(path)
-        .with_context(|| format!("cannot open {}", path.display()))
-}
-
-fn read_state(path: &Path) -> anyhow::Result<State> {
-    match fs::read(path) {
-        Ok(bytes) => serde_json::from_slice(&bytes)
-            .with_context(|| format!("cannot read {}", path.display())),
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(State::default()),
-        Err(error) => Err(error).with_context(|| format!("cannot read {}", path.display())),
     }
 }

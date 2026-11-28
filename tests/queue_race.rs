@@ -92,3 +92,28 @@ fn a_nested_call_runs_at_once_on_a_full_budget() {
     queue.release("other");
     assert_eq!(finish(&mut other).code(), Some(0));
 }
+
+#[test]
+fn a_killed_waiter_at_the_head_stops_blocking_the_line() {
+    let queue = TestQueue::new(1);
+    let mut holder = queue.blocker("a").spawn().expect("hogtop starts");
+    queue.wait_for_file("a.started");
+    let mut head = queue
+        .hogtop(&["--", "touch", "head.ran"])
+        .spawn()
+        .expect("hogtop starts");
+    queue.wait_for_waiters(1);
+    let mut next = queue
+        .hogtop(&["--max-wait", "20", "--", "touch", "next.ran"])
+        .spawn()
+        .expect("hogtop starts");
+    queue.wait_for_waiters(2);
+
+    head.kill().expect("kill -9 the waiter at the head");
+    finish(&mut head);
+    queue.release("a");
+    assert_eq!(finish(&mut next).code(), Some(0), "the next waiter ran");
+    assert!(queue.file("next.ran").exists());
+    assert!(!queue.file("head.ran").exists());
+    assert_eq!(finish(&mut holder).code(), Some(0));
+}

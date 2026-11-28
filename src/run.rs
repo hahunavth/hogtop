@@ -85,9 +85,6 @@ fn wrap(request: RunRequest) -> anyhow::Result<ExitCode> {
         Err(error) => not_started(&program, &error),
     };
     drop(place);
-    if let Err(error) = queue.release() {
-        eprintln!("hogtop: {error:#}");
-    }
     Ok(code)
 }
 
@@ -109,23 +106,20 @@ fn wait(
     max_wait: Option<Duration>,
 ) -> anyhow::Result<Option<Place>> {
     let deadline = max_wait.map(|wait| Instant::now() + wait);
-    let (place, mut turn) = queue.join(request)?;
+    let (mut place, mut turn) = queue.join(request)?;
     let mut pause = FIRST_POLL;
     while turn == Turn::Waiting {
         let mut sleep = pause;
         if let Some(deadline) = deadline {
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                return Ok(match queue.give_up(&place)? {
-                    Turn::Admitted => Some(place),
-                    Turn::Waiting => None,
-                });
+                return queue.give_up(place);
             }
             sleep = sleep.min(left);
         }
         thread::sleep(sleep);
         pause = (pause * 2).min(LAST_POLL);
-        turn = queue.poll(&place)?;
+        turn = queue.poll(&mut place)?;
     }
     Ok(Some(place))
 }

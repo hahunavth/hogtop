@@ -26,7 +26,7 @@ fn a_command_without_an_agent_ancestor_is_a_persons_and_goes_first() {
 }
 
 #[test]
-fn a_kept_waiter_survives_the_state_file() {
+fn a_kept_waiter_survives_its_record_file() {
     let waiter = Waiter {
         ticket: Ticket(7),
         pool: Pool("default".into()),

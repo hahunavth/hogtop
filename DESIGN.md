@@ -91,7 +91,7 @@ Waiter      ticket, pool, points, Owner, place in line, since
 
 The liveness rule of a Holder is one of these:
 
-- The holder process is alive. The `flock` on the slot file proves it.
+- The holder process is alive. The `flock` on its record file proves it.
 - A given pid is alive. This is the rule for `hold --while <pid>`.
 - The Compose project has at least one running container. This is the rule for `hold --compose <project>`.
 
@@ -107,20 +107,23 @@ Two shapes were considered.
 | Shape | Cost above 1 point | Order and priority | Kept place after exit 75 |
 | --- | --- | --- | --- |
 | One lock file per slot, as in heavy | Two jobs that each need 2 points can each take 1 and wait forever | No order, because the kernel decides who gets a free lock | Not possible, because nothing outlives the process |
-| One state file plus one liveness lock per holder and per waiter | One decision admits the whole cost | The state file holds the line | The waiter record stays in the state file |
+| Records of the line plus one liveness lock per holder and per waiter | One decision admits the whole cost | The records hold the line | The waiter record stays |
 
-hogtop uses the second shape.
+hogtop uses the second shape, with one file per record.
 
-- `state.json` lists holders and waiters. A process locks `state.lock` with `flock` only while it reads and writes `state.json`, so the lock is held for less than a millisecond.
-- Each holder and each waiter keeps an exclusive `flock` on its own file in `live/`. Another process tests liveness with a non-blocking `flock` on that file. If the lock succeeds, the owner of the file is gone, and the record is removed.
+- Each holder and each waiter has a record file, `live/<ticket>.json`, and keeps an exclusive `flock` on it while its process lives. The file holds the record, and its lock is the record's liveness. Another process tests liveness with a non-blocking `flock` on that file. If the lock succeeds, the owner of the file is gone, and the record is removed.
+- One file per record keeps damage local. With one state file for the whole line, an empty or unreadable file fails every call until someone deletes it, and deleting it forgets the running jobs, so the budget can be overrun. A record file that cannot be read costs only that record. The pass that finds it removes it and prints a warning. The ticket counter needs no file either. The next ticket is one more than the highest ticket on disk.
+- A process locks `state.lock` with `flock` for each read-decide-write pass, so passes take turns. The lock is held only for the pass.
+- A record is written to a temporary file, which is locked, synced and then renamed over the record file. A record never shows half written, and never shows unlocked while its process lives.
+- Only the waiter's own process turns its record into a holder record, because only that process can keep the lock on the new file. Any pass removes dead records.
 - The wrapper passes its holder lock to the command without close-on-exec. Every child inherits the lock, so the holder stays alive until the last process of the command exits.
-- Admission is a pure function from the state, the live set, and the time to a list of decisions. Waiters are ordered by class first, person before agent, and then by ticket, which counts arrivals. A wall clock that steps back cannot move a new arrival ahead. Only the head of the line is admitted, and it is admitted only when its full cost fits. Small jobs never pass a large job at the head, so a large job cannot starve.
-- A waiter polls `state.json`. It starts at 20 ms and backs off to 250 ms.
-- A waiter that reaches `--max-wait` marks its record `kept_until = now + 10 min` and exits with 75. A later call with the same owner, folder, and command takes that record back, along with its place in the line. The caller does not pass a ticket.
-- A kept record holds no one up while its caller is away. Admission skips it, and it keeps only its arrival time.
+- Admission is a pure function from the records, the live set, and the time to a list of decisions. Waiters are ordered by class first, person before agent, and then by ticket, which counts arrivals. A wall clock that steps back cannot move a new arrival ahead. Only the head of the line is admitted, and it is admitted only when its full cost fits. Small jobs never pass a large job at the head, so a large job cannot starve.
+- A waiter polls the records. It starts at 20 ms and backs off to 250 ms.
+- A waiter that reaches `--max-wait` marks its record `kept_until = now + 10 min`, unlocks it, and exits with 75. A kept record is an unlocked file whose `kept_until` is still in the future. A later call with the same owner, folder, and command takes that record back, along with its place in the line. The caller does not pass a ticket.
+- A kept record holds no one up while its caller is away. Admission skips it, and it keeps only its ticket.
 - A cost above the budget takes the whole budget. Otherwise the job could never be admitted, and it would block the line forever.
 - `HOGTOP_HELD` in the environment marks a nested call. A nested call runs at once and takes nothing.
-- The state lives in `$HOGTOP_HOME`, or by default in a per-user folder on a local file system.
+- The records live in `$HOGTOP_HOME`, or by default in a per-user folder on a local file system.
 - A ticket names one holder or waiter record and its file in `live/`. A waiter record also stores its folder and its command, so a later call can match a kept place.
 - A pool is a named budget. v0.1 has one pool, `default`.
 - `hogtop -- <command>` exits with the command's exit code, with 128 plus the signal number when a signal ended the command, with 75 when `--max-wait` ran out, and with 125 when hogtop itself failed. As with `env` and `timeout`, it exits with 127 when the command is not found and with 126 when the command cannot run.
@@ -158,7 +161,7 @@ One crate builds the binary, and its library holds every module so tests can rea
 src/model.rs     the types of the data model, shared by every module
 src/machine.rs   cores, memory, swap
 src/observe/     process table, owner resolution, Docker, workload grouping
-src/queue/       state file, locks, the admission function
+src/queue/       record files, locks, the admission function
 src/run.rs       the wrapper: worker variables, spawn, signals, exit code
 src/view/        the live view and --once output
 src/cli.rs       argument parsing

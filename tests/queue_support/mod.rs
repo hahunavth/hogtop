@@ -10,7 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use hogtop::model::WaitState;
-use hogtop::queue::State;
+use hogtop::queue::Record;
 use tempfile::TempDir;
 
 /// A safety net so a broken queue fails the test instead of hanging it.
@@ -77,18 +77,31 @@ impl TestQueue {
         wait_until(&format!("{} exists", path.display()), || path.exists());
     }
 
+    /// The records in `live/`, read without the queue's lock.
+    pub fn records(&self) -> Vec<Record> {
+        let Ok(entries) = std::fs::read_dir(self.home().join("live")) else {
+            return Vec::new();
+        };
+        entries
+            .map(|entry| entry.expect("a folder entry").path())
+            .filter(|path| {
+                path.extension()
+                    .is_some_and(|extension| extension == "json")
+            })
+            .filter_map(|path| std::fs::read(path).ok())
+            .map(|bytes| serde_json::from_slice(&bytes).expect("a record parses"))
+            .collect()
+    }
+
     /// Waits until `count` waiters are in line and not kept.
     pub fn wait_for_waiters(&self, count: usize) {
-        let path = self.home().join("state.json");
         wait_until(&format!("{count} waiters in line"), || {
-            let Ok(bytes) = std::fs::read(&path) else {
-                return false;
-            };
-            let state: State = serde_json::from_slice(&bytes).expect("state.json parses");
-            let waiting = state
-                .waiters
+            let waiting = self
+                .records()
                 .iter()
-                .filter(|waiter| waiter.state == WaitState::Waiting)
+                .filter(|record| {
+                    matches!(record, Record::Waiter(waiter) if waiter.state == WaitState::Waiting)
+                })
                 .count();
             waiting == count
         });

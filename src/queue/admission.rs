@@ -1,4 +1,4 @@
-//! The admission function: which records leave the state, and which waiters
+//! The admission function: which records leave the queue, and which waiters
 //! take their points. It reads no file and no clock, so a table of cases
 //! covers it.
 
@@ -6,7 +6,7 @@ use std::collections::HashSet;
 
 use crate::model::{BudgetPoints, Ticket, UnixMillis, WaitState};
 
-use super::State;
+use super::Record;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Decision {
@@ -20,30 +20,25 @@ pub enum Decision {
 /// has no process: it keeps its place until `until` but blocks no one, since
 /// nobody is there to run.
 pub fn admit(
-    state: &State,
+    records: &[Record],
     live: &HashSet<Ticket>,
     now: UnixMillis,
     budget: BudgetPoints,
 ) -> Vec<Decision> {
     let mut decisions = Vec::new();
     let mut used = 0;
-    for holder in &state.holders {
-        if live.contains(&holder.ticket) {
-            used += holder.points.0;
-        } else {
-            decisions.push(Decision::Drop(holder.ticket));
-        }
-    }
-
     let mut line = Vec::new();
-    for waiter in &state.waiters {
-        match waiter.state {
-            WaitState::Waiting if live.contains(&waiter.ticket) => line.push(waiter),
-            WaitState::Waiting => decisions.push(Decision::Drop(waiter.ticket)),
-            WaitState::Kept { until } if until <= now => {
-                decisions.push(Decision::Drop(waiter.ticket));
-            }
-            WaitState::Kept { .. } => {}
+    for record in records {
+        match record {
+            Record::Holder(holder) if live.contains(&holder.ticket) => used += holder.points.0,
+            Record::Waiter(waiter) => match waiter.state {
+                WaitState::Waiting if live.contains(&waiter.ticket) => line.push(waiter),
+                WaitState::Kept { until } if until > now => {}
+                WaitState::Waiting | WaitState::Kept { .. } => {
+                    decisions.push(Decision::Drop(waiter.ticket));
+                }
+            },
+            Record::Holder(holder) => decisions.push(Decision::Drop(holder.ticket)),
         }
     }
     line.sort_by_key(|waiter| (waiter.owner.class(), waiter.ticket));
@@ -226,19 +221,18 @@ mod tests {
         ];
 
         for case in cases {
-            let state = State {
-                next_ticket: 100,
-                holders: case.holders,
-                waiters: case.waiters,
-            };
-            let live = state
+            let records: Vec<_> = case
                 .holders
+                .into_iter()
+                .map(Record::Holder)
+                .chain(case.waiters.into_iter().map(Record::Waiter))
+                .collect();
+            let live = records
                 .iter()
-                .map(|holder| holder.ticket)
-                .chain(state.waiters.iter().map(|waiter| waiter.ticket))
+                .map(Record::ticket)
                 .filter(|ticket| !case.dead.contains(&ticket.0))
                 .collect();
-            let decisions = admit(&state, &live, NOW, BudgetPoints(case.budget));
+            let decisions = admit(&records, &live, NOW, BudgetPoints(case.budget));
             assert_eq!(decisions, case.expected, "{}", case.name);
         }
     }

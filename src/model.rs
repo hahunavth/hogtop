@@ -212,7 +212,7 @@ pub struct Pool(pub String);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct Ticket(pub u64);
 
-/// A record in `state.json` that holds budget points.
+/// A record in `live/<ticket>.json` that holds budget points.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Holder {
     pub ticket: Ticket,
@@ -237,7 +237,7 @@ pub enum Liveness {
     Compose(ComposeProject),
 }
 
-/// A record in `state.json` that waits for points.
+/// A record in `live/<ticket>.json` that waits for points.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Waiter {
     pub ticket: Ticket,

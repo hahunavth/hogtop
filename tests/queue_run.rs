@@ -139,3 +139,21 @@ fn worker_variables_the_caller_set_are_kept() {
     let words: Vec<_> = stdout(&printed).split(' ').map(str::to_owned).collect();
     assert_eq!(words[..4], [cpus.clone(), "3".into(), cpus, "4".into()]);
 }
+
+#[test]
+fn a_damaged_record_file_costs_only_that_record() {
+    let queue = TestQueue::new(1);
+    // A first call creates the queue's folder.
+    assert_eq!(status(&mut queue.hogtop(&["--", "true"])).code(), Some(0));
+    let live = queue.home().join("live");
+    std::fs::write(live.join("3.json"), "{\"record\": \"hol").unwrap();
+    std::fs::write(live.join("4.json"), "").unwrap();
+
+    let printed = output(&mut queue.hogtop(&["--", "true"]));
+    assert_eq!(printed.status.code(), Some(0));
+    let warnings = String::from_utf8_lossy(&printed.stderr);
+    for name in ["3.json", "4.json"] {
+        assert!(warnings.contains(name), "no warning for {name}: {warnings}");
+        assert!(!live.join(name).exists(), "{name} is still there");
+    }
+}
