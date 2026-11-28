@@ -1,7 +1,9 @@
 //! The live view and the `--once` output. Both render one view model, built
 //! by [`model::build`].
 
+mod details;
 pub mod json;
+pub mod live;
 pub mod model;
 pub mod text;
 
@@ -10,8 +12,8 @@ use std::io::{IsTerminal, Write};
 use anyhow::bail;
 
 use crate::cli::Format;
-use crate::model::Snapshot;
-use crate::observe;
+use crate::model::{Pid, Snapshot};
+use crate::observe::{self, Observer, Proc, SAMPLE_WINDOW};
 use crate::queue::{self, Line};
 use model::{Inputs, Sort, StackCpu, View, build, default_budget};
 use text::{Screen, Tone, screen};
@@ -21,7 +23,18 @@ pub const PIPED_WIDTH: usize = 100;
 
 /// Shows the live view until the person quits.
 pub fn live() -> anyhow::Result<()> {
-    bail!("not implemented yet")
+    if !std::io::stdout().is_terminal() {
+        bail!("the live view needs a terminal; `hogtop --once` prints one sample");
+    }
+    let mut observer = Observer::new()?;
+    std::thread::sleep(SAMPLE_WINDOW.max(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL));
+    let mut sampler = Sampler::new(observer.observe());
+    sampler.observer = Some(observer);
+    let mut app = live::App::new(sampler, color_allowed());
+    let mut terminal = ratatui::try_init()?;
+    let outcome = live::run(&mut terminal, &mut app, &mut live::TerminalEvents);
+    ratatui::restore();
+    outcome
 }
 
 /// Prints one sample.
@@ -72,6 +85,8 @@ fn color_allowed() -> bool {
 /// The machine as the view samples it: the processes and containers, the
 /// queue's line, the load, and the average CPU of each stack so far.
 struct Sampler {
+    /// Set in the live view, which samples again on each tick.
+    observer: Option<Observer>,
     snapshot: Snapshot,
     queue: Result<Line, String>,
     load_1m: f64,
@@ -81,6 +96,7 @@ struct Sampler {
 impl Sampler {
     fn new(snapshot: Snapshot) -> Self {
         let mut sampler = Self {
+            observer: None,
             queue: Ok(Line::default()),
             load_1m: 0.0,
             stack_cpu: StackCpu::default(),
@@ -111,5 +127,23 @@ impl Sampler {
             sort,
             stack_cpu: &self.stack_cpu,
         })
+    }
+}
+
+impl live::Source for Sampler {
+    fn sample(&mut self) -> anyhow::Result<()> {
+        if let Some(observer) = &mut self.observer {
+            self.snapshot = observer.observe();
+            self.read_beside();
+        }
+        Ok(())
+    }
+
+    fn view(&self, sort: Sort) -> View {
+        Sampler::view(self, sort)
+    }
+
+    fn processes(&self, pids: &[Pid]) -> Vec<Proc> {
+        observe::processes(pids)
     }
 }

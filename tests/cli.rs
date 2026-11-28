@@ -20,10 +20,14 @@ fn help_lists_every_v0_1_command() {
 }
 
 #[test]
-fn the_live_view_reports_not_implemented_with_exit_code_125() {
+fn the_live_view_without_a_terminal_exits_125_and_names_once() {
     let output = hogtop(&[]);
     assert_eq!(output.status.code(), Some(125));
-    assert!(stderr(&output).contains("not implemented yet"));
+    assert!(
+        stderr(&output).contains("hogtop --once"),
+        "{}",
+        stderr(&output)
+    );
 }
 
 #[test]

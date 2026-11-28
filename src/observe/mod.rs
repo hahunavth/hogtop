@@ -107,6 +107,28 @@ pub fn current_owner() -> Owner {
     }
 }
 
+/// The given processes as of now, for a view that shows one row's details.
+/// A pid that has exited is left out.
+pub fn processes(pids: &[Pid]) -> Vec<Proc> {
+    let Ok(mut system) = System::new() else {
+        return Vec::new();
+    };
+    let wanted: Vec<sysinfo::Pid> = pids
+        .iter()
+        .map(|pid| sysinfo::Pid::from_u32(pid.0))
+        .collect();
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&wanted),
+        false,
+        process::refresh_kind(),
+    );
+    wanted
+        .iter()
+        .filter_map(|pid| system.process(*pid))
+        .map(process::to_proc)
+        .collect()
+}
+
 fn ancestors(pid: Pid) -> Vec<Proc> {
     let Ok(mut system) = System::new() else {
         return Vec::new();
