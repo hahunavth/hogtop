@@ -255,6 +255,17 @@ fn heavy_commands_match_on_executable_and_arguments() {
             Some("chromium"),
         ),
         (&["vim", "vitest.config.ts"], None),
+        (&["node", "/r/scripts/vitest.mjs", "run"], Some("vitest")),
+        (&["python3", "/r/tools/pytest.py", "-x"], Some("pytest")),
+        (
+            &[
+                "node",
+                "/r/scripts/build.mjs",
+                "--config",
+                "vitest.config.ts",
+            ],
+            None,
+        ),
         (&["cat", "/r/node_modules/vitest/package.json"], None),
     ];
     for (argv, label) in cases {
