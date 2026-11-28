@@ -18,9 +18,12 @@ pub const QUIET_CPU_PERCENT: f32 = 1.0;
 /// A Compose stack under this CPU, in percent of one core, is idle.
 pub const IDLE_CPU_PERCENT: f32 = 1.0;
 
-/// The default budget is one point per this many cores. A command workload
-/// with more processes than that budget gets a workers note.
+/// The default budget is one point per this many cores.
 pub const CORES_PER_POINT: u32 = 4;
+
+/// A command gets a workers note when it has more workers than one per this
+/// many cores. A worker is a process besides the command's root.
+pub const CORES_PER_WORKER: u32 = 2;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Sort {
@@ -309,7 +312,7 @@ pub fn build(inputs: &Inputs) -> View {
         ..
     } = *inputs;
     let cores = snapshot.machine.cores.performance + snapshot.machine.cores.efficiency;
-    let workers_above = default_budget(snapshot.machine.cores);
+    let workers_above = cores / CORES_PER_WORKER;
     let (holders, queue_rows, queue_summary) = match queue {
         Ok(Reading::Line(line)) => {
             let holders = line
@@ -363,8 +366,9 @@ pub fn build(inputs: &Inputs) -> View {
                     Some(_) => Note::Queued,
                     None => Note::SkippedQueue,
                 }];
-                if workload.sample.processes > workers_above {
-                    notes.push(Note::Workers(workload.sample.processes - 1));
+                let workers = workload.sample.processes.saturating_sub(1);
+                if workers > workers_above {
+                    notes.push(Note::Workers(workers));
                 }
                 let work = Work {
                     label: label.clone(),

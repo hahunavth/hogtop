@@ -237,7 +237,7 @@ The NOTE column holds words, never symbols, so it needs no legend. A row with se
 | `skipped queue` | A heavy command under no `hogtop -- <cmd>` call (`via` is `None`). | red |
 | `queued` | A heavy command under a `hogtop -- <cmd>` call. The details pane joins `via` to the queue holder with that pid and shows its ticket, points and time held. | none |
 | `idle, up <age>` | A Compose stack under `IDLE_CPU_PERCENT` (1% of one core). The live view averages the stack's CPU over the ticks it has seen since the stack last started; `--once` has one sample. hogtop keeps no history across runs, so it never says how long a stack has been idle, only how long it has been up. | yellow |
-| `<N> workers` | A heavy command with more processes than the default budget, one point per `CORES_PER_POINT` (4) cores. N counts the processes besides the command's root. Compose stacks get no workers note: a database's processes are not workers. | yellow |
+| `<N> workers` | A heavy command with more than half the cores' worth of workers, so `N` is above half the cores. `N` counts the processes besides the command's root. Compose stacks get no workers note: a database's processes are not workers. | yellow |
 
 ### Width
 

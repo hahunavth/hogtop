@@ -238,7 +238,7 @@ fn only_notes_are_coloured_red_for_skipped_queue_and_yellow_for_idle_and_workers
     assert!(coloured.contains("\x1b[33midle, up 21h\x1b[0m"));
     assert!(!coloured.contains("\x1b[31mqueued") && !coloured.contains("\x1b[33mqueued"));
     let escapes = coloured.matches('\x1b').count();
-    let notes = ["skipped queue", "9 workers", "2 workers", "idle, up 21h"]
+    let notes = ["skipped queue", "9 workers", "idle, up 21h"]
         .iter()
         .map(|note| coloured.matches(note).count())
         .sum::<usize>();

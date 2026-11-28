@@ -118,25 +118,47 @@ fn a_command_under_a_hogtop_call_that_holds_no_slot_is_queued_without_a_holder()
 }
 
 #[test]
-fn a_command_with_more_processes_than_the_default_budget_names_its_workers() {
+fn a_command_with_more_workers_than_half_the_cores_names_them() {
     let view = view(Sort::Cpu);
     let claude = agent_group(&view, 100);
-    // Eight cores: the default budget is 2 points.
+    // Eight cores: a note comes above 4 workers.
     assert_eq!(
         claude.workloads[0].notes,
         [Note::SkippedQueue, Note::Workers(9)]
     );
-    // tsc has 2 processes, which is the budget, not above it.
+    // tsc has 2 processes: one worker, not above 4.
     assert_eq!(claude.workloads[1].notes, [Note::SkippedQueue]);
     let you = view
         .groups
         .iter()
         .find(|group| group.who == Who::You)
         .unwrap();
-    assert_eq!(
-        you.workloads[0].notes,
-        [Note::SkippedQueue, Note::Workers(2)]
-    );
+    assert_eq!(you.workloads[0].notes, [Note::SkippedQueue]);
+}
+
+#[test]
+fn the_workers_note_starts_one_worker_above_half_the_cores() {
+    let notes_at = |processes| {
+        let mut snapshot = snapshot();
+        for workload in &mut snapshot.workloads {
+            if let WorkloadKind::Command { label, .. } = &workload.kind
+                && label == "playwright"
+            {
+                workload.sample.processes = processes;
+            }
+        }
+        let view = view_of(&snapshot, line(), Sort::Cpu);
+        view.groups
+            .iter()
+            .find(|group| group.who == Who::You)
+            .unwrap()
+            .workloads[0]
+            .notes
+            .clone()
+    };
+    // Five processes are four workers, which is half of eight cores.
+    assert_eq!(notes_at(5), [Note::SkippedQueue]);
+    assert_eq!(notes_at(6), [Note::SkippedQueue, Note::Workers(5)]);
 }
 
 #[test]
