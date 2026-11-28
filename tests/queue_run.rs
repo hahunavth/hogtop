@@ -57,7 +57,12 @@ fn a_max_wait_past_the_end_of_the_clock_waits_forever() {
 #[test]
 fn the_commands_exit_code_passes_through() {
     let queue = TestQueue::new(1);
-    let cases: [(&[&str], i32); 2] = [(&["sh", "-c", "exit 3"], 3), (&["./no-such-program"], 127)];
+    std::fs::write(queue.file("not-executable"), "#!/bin/sh\n").unwrap();
+    let cases: [(&[&str], i32); 3] = [
+        (&["sh", "-c", "exit 3"], 3),
+        (&["./no-such-program"], 127),
+        (&["./not-executable"], 126),
+    ];
     for (command, code) in cases {
         let mut args = vec!["--"];
         args.extend(command);
