@@ -38,10 +38,17 @@ fn the_worktree_is_the_nearest_folder_with_a_git_file_or_folder() {
 
 #[test]
 fn the_current_owner_has_the_worktree_of_the_cwd() {
-    // cargo runs integration tests in the package folder, the repository root.
+    // A temp repository, so the test also passes in a checkout without `.git`.
+    // The other test in this file uses absolute paths only, so the cwd change is safe.
+    let base = tempfile::tempdir().unwrap();
+    let repo = std::fs::canonicalize(base.path()).unwrap().join("repo");
+    std::fs::create_dir_all(repo.join(".git")).unwrap();
+    std::fs::create_dir_all(repo.join("packages/api")).unwrap();
+
+    let before = std::env::current_dir().unwrap();
+    std::env::set_current_dir(repo.join("packages/api")).unwrap();
     let owner = current_owner();
-    assert_eq!(
-        owner.worktree,
-        worktree(Path::new(env!("CARGO_MANIFEST_DIR")))
-    );
+    std::env::set_current_dir(before).unwrap();
+
+    assert_eq!(owner.worktree, worktree(&repo));
 }
