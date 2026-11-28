@@ -237,7 +237,7 @@ The NOTE column holds words, never symbols, so it needs no legend. A row with se
 | `skipped queue` | A heavy command under no `hogtop -- <cmd>` call (`via` is `None`). | red |
 | `queued` | A heavy command under a `hogtop -- <cmd>` call. The details pane joins `via` to the queue holder with that pid and shows its ticket, points and time held. | none |
 | `idle, up <age>` | A Compose stack under `IDLE_CPU_PERCENT` (1% of one core). The live view averages the stack's CPU over the ticks it has seen since the stack last started; `--once` has one sample. hogtop keeps no history across runs, so it never says how long a stack has been idle, only how long it has been up. | yellow |
-| `<N> workers` | A heavy command with more than half the cores' worth of workers, so `N` is above half the cores. `N` counts the processes besides the command's root. Compose stacks get no workers note: a database's processes are not workers. | yellow |
+| `<N> workers` | A heavy command with more than half the cores' worth of workers. `N` counts the processes besides the command's root. Compose stacks get no workers note: a database's processes are not workers. | yellow |
 
 ### Width
 
@@ -247,7 +247,7 @@ The NOTE column holds words, never symbols, so it needs no legend. A row with se
 
 Holders come first as `running`, then waiters in the order admission takes them, person before agent and then by ticket, the first one as `next`, then kept places as `kept`, with the time left before each expires. The columns are the state, `you` or the agent's kind, the worktree, the command (a holder's record keeps only the tool's name), the points, and the time waited or run. The panel is hidden when nothing is held, waiting or kept.
 
-The view only reads the queue. `queue::read_line` takes `state.lock` shared, only while it reads the records, so no pass runs meanwhile, and it writes no file. The lock is tried without blocking, three times with 5 ms pauses, so a held lock costs a tick only a few milliseconds: the queue is left unread and the header says `queue: busy`. Before reading, the view makes the same folder checks a pass makes, which only read: not a symbolic link, owned by this user, on a local file system. Dead and damaged records stay for the next pass to remove, and a queue folder that no call has made is not created.
+The view only reads the queue. `queue::read_line` takes `state.lock` shared, only while it reads the records, so no pass runs meanwhile, and it writes no file. The lock is tried without blocking, three times with 5 ms pauses. A held lock then costs a tick only a few milliseconds. The queue is left unread and the header says `queue: busy`. Before reading, the view makes the same folder checks a pass makes, which only read: not a symbolic link, owned by this user, on a local file system. Dead and damaged records stay for the next pass to remove, and a queue folder that no call has made is not created.
 
 ### Keys
 
