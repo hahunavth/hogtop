@@ -264,7 +264,7 @@ Nothing in v0.1 changes the machine.
 
 ### Live loop
 
-The live view samples with `observe::Observer` once a second. The first sample waits `SAMPLE_WINDOW`, the later ones use the second since the last. A key redraws at once, and so does a resize. The terminal is restored on quit, on an error, and on a panic. Without a terminal, `hogtop` exits 125 and points to `--once`. On a 10-core Mac with 741 processes and 2 to 4 containers, at a load between 32 and 65, the live view used 1.4% and 1.6% of one core in two 60-second runs.
+The live view samples with `observe::Observer` once a second. The first sample waits `SAMPLE_WINDOW`, the later ones use the second since the last. A key redraws at once, and so does a resize. The terminal is restored on quit, on an error, and on a panic. SIGTERM and SIGHUP are caught so the view restores the terminal too, then it ends itself with the same signal. So does a failure between turning on raw mode and entering the alternate screen. Without a terminal, `hogtop` exits 125 and points to `--once`. On a 10-core Mac with 741 processes and 2 to 4 containers, at a load between 32 and 65, the live view used 1.4% and 1.6% of one core in two 60-second runs.
 
 ### JSON
 

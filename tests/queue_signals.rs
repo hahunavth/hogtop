@@ -4,7 +4,7 @@ use std::os::unix::process::ExitStatusExt;
 use std::thread;
 use std::time::Duration;
 
-use queue_support::{Terminal, TestQueue, finish, read, status, wait_until};
+use queue_support::{Terminal, TestQueue, finish, read, send, status, wait_until};
 
 /// Counts the SIGINTs it receives until the file `stop` exists, then writes
 /// the count to `ints`. It counts in the handler and spins while it waits, so
@@ -54,6 +54,33 @@ fn ctrl_c_in_a_terminal_reaches_the_command_once() {
 
     assert_eq!(finish(&mut wrapper).code(), Some(0));
     assert_eq!(read(&queue.file("ints")), "1", "SIGINTs the command saw");
+}
+
+fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack
+        .windows(needle.len())
+        .any(|window| window == needle)
+}
+
+#[test]
+fn sigterm_and_sighup_restore_the_terminal_before_the_view_ends() {
+    for signal in [libc::SIGTERM, libc::SIGHUP] {
+        let queue = TestQueue::new(1);
+        let terminal = Terminal::open();
+        let mut view = terminal.spawn(&mut queue.hogtop(&[]));
+        wait_until("the live view enters the alternate screen", || {
+            contains(&terminal.output(), b"\x1b[?1049h")
+        });
+        assert!(terminal.is_raw(), "the live view did not enter raw mode");
+
+        send(&view, signal);
+        assert_eq!(finish(&mut view).signal(), Some(signal));
+        assert!(
+            contains(&terminal.output(), b"\x1b[?1049l"),
+            "the view kept the alternate screen"
+        );
+        assert!(!terminal.is_raw(), "the view kept raw mode");
+    }
 }
 
 #[test]

@@ -7,7 +7,7 @@ use std::os::fd::FromRawFd;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -191,6 +191,7 @@ pub fn read(path: &Path) -> String {
 pub struct Terminal {
     master: File,
     path: CString,
+    output: Arc<Mutex<Vec<u8>>>,
 }
 
 /// `ptsname` returns a static buffer, so two tests must not call it at once.
@@ -213,14 +214,47 @@ impl Terminal {
                 CStr::from_ptr(libc::ptsname(master)).to_owned()
             };
             let master = File::from_raw_fd(master);
-            // The terminal echoes what is typed. Nobody reads that echo, and
-            // a session leader would wait at exit until it is read.
+            // A session leader waits at exit until the terminal's output is
+            // read, so keep reading it, and keep it for the tests to see.
             let mut echo = master.try_clone().expect("a second master descriptor");
+            let output = Arc::new(Mutex::new(Vec::new()));
+            let seen = Arc::clone(&output);
             thread::spawn(move || {
-                let mut sink = [0; 256];
-                while matches!(echo.read(&mut sink), Ok(1..)) {}
+                let mut sink = [0; 4096];
+                while let Ok(read) = echo.read(&mut sink) {
+                    if read == 0 {
+                        break;
+                    }
+                    seen.lock().unwrap().extend_from_slice(&sink[..read]);
+                }
             });
-            Self { master, path }
+            Self {
+                master,
+                path,
+                output,
+            }
+        }
+    }
+
+    /// Everything the terminal has received so far.
+    pub fn output(&self) -> Vec<u8> {
+        self.output.lock().unwrap().clone()
+    }
+
+    /// Whether the terminal is in raw mode, as crossterm leaves it.
+    pub fn is_raw(&self) -> bool {
+        // SAFETY: open, tcgetattr and close are plain calls on a descriptor
+        // this function owns.
+        unsafe {
+            let terminal = libc::open(self.path.as_ptr(), libc::O_RDWR | libc::O_NOCTTY);
+            if terminal < 0 {
+                return false;
+            }
+            let mut settings: libc::termios = std::mem::zeroed();
+            let status = libc::tcgetattr(terminal, &mut settings);
+            libc::close(terminal);
+            status == 0
+                && settings.c_lflag & (libc::ICANON | libc::ECHO) != (libc::ICANON | libc::ECHO)
         }
     }
 
@@ -239,8 +273,10 @@ impl Terminal {
                 if terminal < 0 || libc::ioctl(terminal, libc::TIOCSCTTY as _, 0) < 0 {
                     return Err(std::io::Error::last_os_error());
                 }
-                if libc::dup2(terminal, 0) < 0 {
-                    return Err(std::io::Error::last_os_error());
+                for fd in [0, 1, 2] {
+                    if libc::dup2(terminal, fd) < 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
                 }
                 libc::close(terminal);
                 Ok(())

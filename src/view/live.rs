@@ -1,6 +1,7 @@
 //! The live screen: its state, its keys, its drawing and its event loop.
 
 use std::io;
+use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::{Duration, Instant};
 
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -36,6 +37,44 @@ pub trait Source {
 pub trait Events {
     /// The next event, or `None` when `timeout` passes first.
     fn next(&mut self, timeout: Duration) -> io::Result<Option<Event>>;
+    /// The termination signal that arrived, if one did.
+    fn termination(&mut self) -> Option<Signal> {
+        None
+    }
+}
+
+/// A termination signal the view caught so it could restore the terminal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Signal(pub libc::c_int);
+
+static TERMINATION: AtomicI32 = AtomicI32::new(0);
+
+/// Catches SIGTERM and SIGHUP, which would otherwise end the view with the
+/// terminal still in raw mode and the alternate screen.
+pub fn catch_termination() {
+    for signal in [libc::SIGTERM, libc::SIGHUP] {
+        // SAFETY: the handler only stores an atomic, and `action` is a plain C
+        // struct that sigaction reads.
+        let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
+        action.sa_sigaction = on_termination as *const () as libc::sighandler_t;
+        action.sa_flags = libc::SA_RESTART;
+        unsafe { libc::sigaction(signal, &action, std::ptr::null_mut()) };
+    }
+}
+
+extern "C" fn on_termination(signal: libc::c_int) {
+    TERMINATION.store(signal, Ordering::SeqCst);
+}
+
+/// Ends the process with the signal it caught, after the terminal is restored,
+/// so a shell reads the signal rather than an exit code.
+pub fn end_by(signal: Signal) -> ! {
+    // SAFETY: setting the default action and raising the signal are plain calls.
+    unsafe {
+        libc::signal(signal.0, libc::SIG_DFL);
+        libc::raise(signal.0);
+    }
+    std::process::exit(128 + signal.0)
 }
 
 pub struct TerminalEvents;
@@ -47,6 +86,11 @@ impl Events for TerminalEvents {
         } else {
             Ok(None)
         }
+    }
+
+    fn termination(&mut self) -> Option<Signal> {
+        let signal = TERMINATION.swap(0, Ordering::SeqCst);
+        (signal != 0).then_some(Signal(signal))
     }
 }
 
@@ -263,23 +307,27 @@ s         sort by CPU or by memory
 ?         this help
 Nothing in this view changes the machine.";
 
-/// Draws, reads keys, and samples once per [`TICK`] until the person quits.
+/// Draws, reads keys, and samples once per [`TICK`] until the person quits or
+/// a termination signal arrives.
 pub fn run<B: Backend, S: Source>(
     terminal: &mut Terminal<B>,
     app: &mut App<S>,
     events: &mut impl Events,
-) -> anyhow::Result<()>
+) -> anyhow::Result<Option<Signal>>
 where
     B::Error: Send + Sync + 'static,
 {
     let mut next_tick = Instant::now() + TICK;
     loop {
+        if let Some(signal) = events.termination() {
+            return Ok(Some(signal));
+        }
         terminal.draw(|frame| app.draw(frame))?;
         let timeout = next_tick.saturating_duration_since(Instant::now());
         match events.next(timeout)? {
             Some(Event::Key(key)) if key.kind == KeyEventKind::Press => {
                 if app.on_key(key) == Flow::Quit {
-                    return Ok(());
+                    return Ok(None);
                 }
             }
             Some(_) => {}
