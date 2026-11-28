@@ -348,14 +348,11 @@ pub struct Reading {
     pub containers: Vec<Container>,
 }
 
-/// Reads the engine, keeping each container's CPU counter between reads.
+/// Reads the engine, keeping what it learned of each container between reads.
 #[derive(Default)]
 pub struct DockerReader {
     limits: Limits,
-    previous: HashMap<ContainerId, CpuReading>,
-    /// A container keeps its start time while it stays in the list and its
-    /// CPU counter does not go down.
-    started: HashMap<ContainerId, UnixMillis>,
+    kept: HashMap<ContainerId, Kept>,
     /// After a read that ran out of time, the next read waits until then.
     paused_until: Option<Instant>,
 }
@@ -394,8 +391,7 @@ impl DockerReader {
         let get = |path: &str| http::get(&socket, path, end.min(Instant::now() + request));
         let vm = parse_info(&get("/info")?)?;
         let mut containers = parse_containers(&get("/containers/json")?)?;
-        let mut seen = HashMap::new();
-        let mut started = HashMap::new();
+        let mut kept = HashMap::new();
         for container in &mut containers {
             let path = format!(
                 "/containers/{}/stats?stream=false&one-shot=true",
@@ -403,40 +399,53 @@ impl DockerReader {
             );
             // A container that stopped between the list and its stats has no use to count.
             let stats = unless_timed_out(get(&path).and_then(|body| parse_stats(&body)))?;
+            let last = self.kept.get(&container.id).copied().unwrap_or_default();
             // A CPU counter that went down belongs to a new run: the container restarted.
-            let before = self.previous.get(&container.id).copied();
-            let restarted = before
+            let restarted = last
+                .cpu
                 .zip(stats)
                 .is_some_and(|(before, stats)| stats.cpu.total < before.total);
-            let start = match self.started.get(&container.id) {
-                Some(start) if !restarted => Some(*start),
+            let started = match last.started {
+                Some(start) if !restarted => Some(start),
                 _ => unless_timed_out(
                     get(&format!("/containers/{}/json", container.id.0))
                         .and_then(|body| parse_started_at(&body)),
                 )?,
             };
-            if let Some(start) = start {
+            if let Some(start) = started {
                 container.started_at = start;
-                started.insert(container.id.clone(), start);
             }
-            let Some(stats) = stats else {
-                continue;
-            };
-            if let Some(before) = before.or(stats.precpu) {
-                container.cpu_percent = cpu_percent(before, stats.cpu);
+            if let Some(stats) = stats {
+                if let Some(before) = last.cpu.or(stats.precpu) {
+                    container.cpu_percent = cpu_percent(before, stats.cpu);
+                }
+                container.resident = stats.resident;
+                container.processes = stats.processes;
             }
-            container.resident = stats.resident;
-            container.processes = stats.processes;
-            seen.insert(container.id.clone(), stats.cpu);
+            kept.insert(
+                container.id.clone(),
+                Kept {
+                    cpu: stats.map(|stats| stats.cpu),
+                    started,
+                },
+            );
         }
-        self.previous = seen;
-        self.started = started;
+        self.kept = kept;
         Ok(Reading {
             socket,
             vm,
             containers,
         })
     }
+}
+
+/// What a reader keeps of a container from its last read. The start time
+/// stays while the container stays in the list and its CPU counter does not
+/// go down.
+#[derive(Clone, Copy, Default)]
+struct Kept {
+    cpu: Option<CpuReading>,
+    started: Option<UnixMillis>,
 }
 
 /// `None` for a failed request, unless it ran out of time: then the whole read fails.
