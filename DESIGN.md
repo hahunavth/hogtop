@@ -197,7 +197,7 @@ v0.1 has the view and a plain queue.
 - **In v0.2.** `hold --while` and `hold --compose`, a memory and swap gate, `hogtop init` with agent hooks, a key in the view that stops an idle Compose stack after the person confirms, and Windows.
 - **Later.** A measure class that waits for an empty machine.
 
-v0.2 is the first release published to package registries, so the first published version has both the view and the queue.
+v0.1.0 is published to crates.io and npm, with GitHub Releases and the Homebrew tap.
 
 ## Implementation choices
 
