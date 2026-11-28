@@ -4,10 +4,12 @@
 
 ## What the check proves
 
-- Every live holder fits the budget in force when the newest holder was admitted, the smallest budget among the live records and the caller (`BudgetFloorHolds`).
+- The live points fit the budget of every live holder (`EveryHolderBudget`). This property is over records, not running processes: a holder whose record is damaged stops counting, as DESIGN.md accepts.
+- A holder whose cost is above every budget is the only holder (`OversizeAlone`).
 - A new ticket is above every ticket on disk at the join (`TicketOrder`).
 - After a pass, no dead or damaged record is left, and no kept place has expired (`Swept`).
-- A call whose cost is above every budget holds the budget alone (`OversizeAlone`).
+- A call that becomes a holder had no live waiter ahead of it in line order (`HeadFirst`), and no live waiter of its own class with a lower ticket (`FirstCome`).
+- A call becomes a holder only under a record it wrote itself, never under a record another call wrote on the same ticket (`OwnAdmission`).
 - A waiter that stays a waiter is admitted (`Liveness`), when every call polls and every command exits.
 
 ## Run it
@@ -16,20 +18,22 @@
 formal/queue/check.sh
 ```
 
-The default run hashes the files in `sync.sha256`, then runs two passing configs and four break configs. It fails when a passing config fails, or when a break does not fail with its recorded message. The TLC output of each config stays in the cache folder, under `states/<config>/tlc.log`.
+The default run hashes the files in `sync.sha256`, then runs three passing configs and ten break configs. It fails when a passing config fails, or when a break does not fail with its recorded message. Each run writes the TLC state and log of a config to a temporary folder, and deletes the folder when every config passes. A failed run keeps it and prints the path.
 
 ```sh
 formal/queue/check.sh --check-sync   # compare the code with sync.sha256
 formal/queue/check.sh --write-sync   # record the current hashes and commit
 ```
 
-`check.sh` downloads `tla2tools.jar` v1.7.4 into `${XDG_CACHE_HOME:-$HOME/.cache}/hogtop-formal/` and verifies its sha256. The jar never enters the repository. The script uses `java` from `PATH`, and falls back to `mise exec java@21 -- java`.
+`check.sh` downloads `tla2tools.jar` v1.7.4 into `${XDG_CACHE_HOME:-$HOME/.cache}/hogtop-formal/` and verifies its sha256. The jar never enters the repository. The script runs `java -version` and uses the `java` it finds, and falls back to `mise exec java@21 -- java`.
 
 ## Bounds
 
-- `queue.cfg` checks safety on three calls. Calls 1 and 2 cost one point each and can hold together. Call 3 has the smaller budget and a cost above every budget. Safety tickets are 0 to 3. A command has at most one child. Time runs 0 to 3, and a kept place lasts 2 time units.
-- `queue-live.cfg` checks liveness on two calls, one person and one agent, with one time step and tickets 0 to 2. A fairness check over three calls takes much longer.
+- `queue.cfg` checks safety on three calls: one person, two agents. Calls 1 and 2 cost one point each and can hold together. Call 3 has the smaller budget and a cost above every budget. Tickets run 0 to 2, time runs 0 to 3, and a kept place lasts 2 time units.
+- `queue-live.cfg` checks liveness on two calls, one person and one agent, with one time step and tickets 0 to 1. A fairness check over three calls takes much longer.
+- `queue-reuse.cfg` checks the ticket-reuse scenario on four calls, which is the smallest count that reaches it: one holder, two waiters, and a fourth call that joins on a ticket a waiter still owns. Time stands still and no place is kept. The run takes about half a minute.
 - The request key stands for the owner, folder and command that a kept place matches.
+- Liveness runs two calls that each join once and never rejoin. It shows that a waiter which keeps polling is admitted. It does not show that a caller that gives up and joins again takes its kept place, and it does not run the four-call ticket-reuse scenario.
 
 ## The actions and the code
 
@@ -42,28 +46,37 @@ formal/queue/check.sh --write-sync   # record the current hashes and commit
 | `ChildExits`, `CommandDone` | `run` in `src/run.rs` waits for the command and drops the place |
 | `Crash` | the kernel drops every lock of the call, and `read_record` in `src/queue/home.rs` finds the record unlocked |
 | `Damage` | `Locked::read` in `src/queue/home.rs` removes a record it cannot read |
-| `Nested` | `run` with `HOGTOP_HELD`, and `Home::holds` |
+| `Ours` | `Home::holds_file` compares the record file with the locked one by device and inode; `Queue::pass` acts only on that record |
 | `Tick` | the clock, `--max-wait` and `KEEP_PLACE_FOR` |
-| `Stutter` | no code; the checker's stuttering step |
 | every pass | `admit` in `src/queue/admission.rs` decides which records to drop and which to admit |
+
+`Line` and `read_line` in `src/queue/mod.rs` only read the queue. They write no file, and the model does not cover them.
 
 ## The break configs
 
 Each break removes one rule of the model. A break that passes means the property stopped guarding the rule.
 
-- `breaks/no-cost-check.cfg` admits the head without checking that its cost fits. `BudgetFloorHolds` fails.
-- `breaks/skip-smallest.cfg` admits against the caller's budget instead of the smallest live one. `BudgetFloorHolds` fails.
-- `breaks/counter-ticket.cfg` takes the next ticket from a counter in each process instead of the highest ticket on disk. `TicketOrder` fails.
-- `breaks/no-poll-fairness.cfg` takes the fairness of a waiter's polls away. `Liveness` fails.
+| Config | Rule it removes | Property that fails |
+| --- | --- | --- |
+| `no-cost-check` | a pass admits the head without checking that its cost fits | `EveryHolderBudget` |
+| `skip-smallest` | a pass admits against the caller's budget instead of the smallest live one | `EveryHolderBudget` |
+| `ignore-holder-budget` | a pass takes its budget from the waiters and the caller, not from the live holders too | `EveryHolderBudget` |
+| `oversize-company` | the same break, checked against its other harm: an oversize call shares the budget | `OversizeAlone` |
+| `skip-head` | a pass that finds a head which does not fit takes the next waiter instead | `HeadFirst` |
+| `prefix-admit` | a pass admits the longest fitting prefix, as the code did before the fix | `FirstCome` |
+| `live-ticket` | the next ticket comes from the live records, not from the highest ticket on disk | `TicketOrder` |
+| `keep-dead` | a pass drops no dead or damaged record | `Swept` |
+| `ticket-only` | a place matches the record at its ticket by ticket only, as the code did before the fix | `OwnAdmission` |
+| `no-poll-fairness` | a waiter's polls lose their fairness | `Liveness` |
 
 ## What the model leaves out
 
 - Signals and their forwarding, worker variables, and the exit codes 125, 126 and 127.
 - The record's JSON format. `Damage` stands for any record the reader cannot parse.
-- The temporary file's lock, sync and rename. The model treats a write as one step, and a crash may leave a temporary file.
+- The temporary file's lock, sync and rename. The model treats a write as one step.
 - The poll pauses of 20 ms to 250 ms.
 - Pool names, since v0.1 has one pool.
-- How `HOGTOP_HELD` is checked, by device and inode.
+- `HOGTOP_HELD` and the nested call that skips the line.
 - The folder checks for a symbolic link, another owner and a network file system.
 - `hold` liveness, which arrives in v0.2.
 
@@ -71,6 +84,8 @@ Each break removes one rule of the model. A break that passes means the property
 
 `sync.sha256` records the commit and the sha256 of the files the model describes. Run `formal/queue/check.sh --check-sync` before you trust the model. Move the sync commit forward with `--write-sync` only after you confirm that the model still describes the code.
 
-## Code and DESIGN.md differ
+A change to a covered file makes this check fail as STALE. It never reaches TLC: the model is hand-written, so a code change cannot break it. When the check reports a changed file, read `queue.tla` against the new code and rerun the configs.
 
-DESIGN.md says only the head of the line is admitted. `admit()` in `src/queue/admission.rs` admits the longest prefix of the line that fits, and its test "heads are admitted in order while they fit" expects three admits on a budget of three. `Queue::pass` then acts only on the caller's own ticket, so a waiter behind a fitting head can turn its record into a holder first. The model follows the code, so it admits a prefix and the caller converts its own record. Ticket order still holds. Start order can differ from ticket order.
+## Where a break belongs
+
+Add a break to `queue.tla` and a config under `breaks/`, then record the config and the message it must print in `check.sh`. A property without a break is a property nobody has seen fail.

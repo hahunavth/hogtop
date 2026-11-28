@@ -1,7 +1,6 @@
 ------------------------------- MODULE queue -------------------------------
-\* A model of hogtop's queue: record files, the state.lock pass, admission,
-\* --max-wait, crashes and nested calls. See README.md for the mapping to
-\* src/queue and src/run.rs.
+\* A model of hogtop's queue: record files, the state.lock pass, admission and
+\* --max-wait. See README.md for the mapping to src/queue and src/run.rs.
 EXTENDS Integers, FiniteSets, Sequences, TLC
 
 CONSTANTS Calls, Persons, MediumCalls, LargeCalls, SmallCalls, ReqB,
@@ -9,7 +8,12 @@ CONSTANTS Calls, Persons, MediumCalls, LargeCalls, SmallCalls, ReqB,
 
 NoCostCheck == 1
 SkipSmallest == 2
-CounterTicket == 3
+IgnoreHolderBudget == 3
+SkipHead == 4
+PrefixAdmit == 5
+LiveTicket == 6
+KeepDead == 7
+TicketOnly == 8
 
 ASSUME Calls # {}
 ASSUME SmallBudget >= 1 /\ SmallBudget <= Budget
@@ -22,31 +26,29 @@ CallCost(c) == IF c \in LargeCalls THEN Budget + 1
 CallBudget(c) == IF c \in SmallCalls THEN SmallBudget ELSE Budget
 CallReq(c) == IF c \in ReqB THEN 2 ELSE 1
 
-\* The first ticket of an empty queue is 0, as Snapshot.next_ticket is.
+\* N calls hand out tickets 0 to N-1, because each join takes one more than the
+\* highest ticket on disk. The first ticket of an empty queue is 0, as
+\* Snapshot.next_ticket is.
 TicketMax == Cardinality(Calls)
-Tickets == 0..TicketMax
+Tickets == 0..(TicketMax - 1)
 KEEP == 2
 
 VARIABLES
-  kind,        \* record at each ticket: none, waiting, kept, holder, damaged
-  points,      \* budget points of a holder record
-  keptUntil,   \* end of a kept place
-  recOwner,    \* call that wrote the record; 0 when the record is absent
-  stage,       \* new, waiting, holder, kept, done
+  kind,       \* record at each ticket: none, waiting, kept, holder, damaged
+  points,     \* budget points of a holder record
+  keptUntil,  \* end of a kept place
+  recOwner,   \* call that wrote the record; 0 when the record is absent
+  stage,      \* new, waiting, holder, kept, done
   wrapperAlive,
   childAlive,
   spawned,
-  ticketOf,    \* the ticket a call owns, or -1
+  ticketOf,   \* the ticket a call owns, or -1
   now,
-  temp,        \* calls whose write left a temporary file
-  afterPass,   \* the last queue action was a read-decide-write pass
-  budgetFloor, \* smallest live budget at the last admission
-  ticketOrdered,
-  nestedDone
+  afterPass,  \* the last queue action was a read-decide-write pass
+  ticketOrdered
 
 vars == <<kind, points, keptUntil, recOwner, stage, wrapperAlive, childAlive,
-          spawned, ticketOf, now, temp, afterPass, budgetFloor, ticketOrdered,
-          nestedDone>>
+          spawned, ticketOf, now, afterPass, ticketOrdered>>
 
 RECURSIVE MaxSet(_), MinSet(_)
 MaxSet(S) == CHOOSE x \in S : \A y \in S : x >= y
@@ -54,13 +56,6 @@ MinSet(S) == CHOOSE x \in S : \A y \in S : x <= y
 
 Present == {t \in Tickets : kind[t] # "none"}
 MaxOnDisk == MaxSet({-1} \union Present)
-
-\* Home::read takes the next ticket before the same pass drops dead records.
-\* The counter break is a ticket counter in the process, not on disk: every
-\* call starts it at 0 and hands out a ticket that may already be live.
-NextTicket == IF Break = CounterTicket
-             THEN 0
-             ELSE MaxOnDisk + 1
 
 \* A record is live while its process or one of the command's children holds
 \* the flock. LockLive is the kernel's answer, not a flag in the file.
@@ -74,6 +69,23 @@ LockLive(t) ==
 LiveHolders == {t \in Tickets : kind[t] = "holder" /\ LockLive(t)}
 LiveLine == {t \in Tickets : kind[t] = "waiting" /\ LockLive(t)}
 
+\* Home::read takes the next ticket before the same pass drops dead records.
+\* The ticket break takes it from the live records only, so a ticket whose
+\* record was removed can be handed out again while an older file still sits
+\* above it.
+NextTicket == IF Break = LiveTicket
+             THEN MaxSet({-1} \union LiveHolders \union LiveLine) + 1
+             ELSE MaxOnDisk + 1
+
+\* A pass acts on a place only while the record file at its ticket is the file
+\* this process locked: Home::holds_file compares device and inode. Every write
+\* makes a new file, and only the call that wrote it keeps the place, so the
+\* file is the place's own exactly when that call wrote the record.
+Ours(c) ==
+  /\ ticketOf[c] # -1
+  /\ kind[ticketOf[c]] = "waiting"
+  /\ (Break = TicketOnly \/ recOwner[ticketOf[c]] = c)
+
 RECURSIVE SumFrom(_, _)
 SumFrom(i, S) == IF i > TicketMax THEN 0
                  ELSE (IF i \in S THEN points[i] ELSE 0) + SumFrom(i + 1, S)
@@ -81,15 +93,24 @@ SumPoints(S) == SumFrom(0, S)
 
 \* admission.rs: Drop decisions for dead, damaged and expired records.
 DropSet ==
-  {t \in Tickets :
-     \/ kind[t] = "damaged"
-     \/ (kind[t] \in {"waiting", "holder"} /\ ~LockLive(t))
-     \/ (kind[t] = "kept" /\ keptUntil[t] <= now)}
+  IF Break = KeepDead
+  THEN {}
+  ELSE {t \in Tickets :
+          \/ kind[t] = "damaged"
+          \/ (kind[t] \in {"waiting", "holder"} /\ ~LockLive(t))
+          \/ (kind[t] = "kept" /\ keptUntil[t] <= now)}
 
-RankFor(owner, t) == IF CallClass(owner[t]) = "person" THEN 0 ELSE 1
+RankOf(c) == IF c \in Persons THEN 0 ELSE 1
+RankFor(owner, t) == RankOf(owner[t])
 Before(owner, t, u) ==
   \/ RankFor(owner, t) < RankFor(owner, u)
   \/ RankFor(owner, t) = RankFor(owner, u) /\ t <= u
+
+\* Whether live waiter `u` is ahead of the place `t` that call `c` just took:
+\* a person's command goes before an agent's, then the ticket breaks the tie.
+Ahead(owner, u, c, t) ==
+  \/ RankFor(owner, u) < RankOf(c)
+  \/ RankFor(owner, u) = RankOf(c) /\ u < t
 
 RECURSIVE SortLineFor(_, _)
 SortLineFor(S, owner) ==
@@ -105,19 +126,25 @@ CanAdmitFor(owner, t, used, B) ==
   IF Break = NoCostCheck THEN TRUE
   ELSE used + AdmitPointsFor(owner, t, B) <= B
 
-\* The code admits the longest prefix of the line that fits, in line order.
+\* The tickets a pass admits: the head of the line when its whole cost fits,
+\* and no one else. The breaks admit the fitting prefix, or scan past a head
+\* that does not fit.
 RECURSIVE PrefixFor(_, _, _, _)
 PrefixFor(seq, used, B, owner) ==
   IF seq = <<>> THEN {}
   ELSE LET h == Head(seq)
            p == AdmitPointsFor(owner, h, B)
-       IN IF CanAdmitFor(owner, h, used, B)
-          THEN {h} \union PrefixFor(Tail(seq), used + p, B, owner)
+           fits == CanAdmitFor(owner, h, used, B)
+       IN IF Break = PrefixAdmit
+          THEN (IF fits THEN {h} \union PrefixFor(Tail(seq), used + p, B, owner) ELSE {})
+          ELSE IF fits THEN {h}
+          ELSE IF Break = SkipHead THEN PrefixFor(Tail(seq), used, B, owner)
           ELSE {}
 
 Used == SumPoints(LiveHolders)
 PassBudget(c) ==
-  MinSet({CallBudget(recOwner[t]) : t \in LiveHolders \union LiveLine}
+  MinSet({CallBudget(recOwner[t]) :
+            t \in (IF Break = IgnoreHolderBudget THEN {} ELSE LiveHolders) \union LiveLine}
          \union {CallBudget(c)})
 PrefixBudget(c) == IF Break = SkipSmallest THEN CallBudget(c) ELSE PassBudget(c)
 PassPrefix(c) == PrefixFor(SortLineFor(LiveLine, recOwner), Used, PrefixBudget(c), recOwner)
@@ -126,7 +153,8 @@ JoinLine(t) == LiveLine \union {t}
 JoinUsed(t) == SumPoints(LiveHolders \ {t})
 JoinOwner(t, c) == [u \in Tickets |-> IF u = t THEN c ELSE recOwner[u]]
 JoinBudgets(c, t) ==
-  {CallBudget(recOwner[u]) : u \in ((LiveHolders \ {t}) \union (LiveLine \ {t}))}
+  {CallBudget(recOwner[u]) :
+     u \in ((IF Break = IgnoreHolderBudget THEN {} ELSE LiveHolders \ {t}) \union (LiveLine \ {t}))}
   \union {CallBudget(c)}
 JoinBudget(c, t) == MinSet(JoinBudgets(c, t))
 JoinPrefixBudget(c, t) == IF Break = SkipSmallest THEN CallBudget(c) ELSE JoinBudget(c, t)
@@ -149,11 +177,8 @@ Init ==
   /\ spawned = [c \in Calls |-> FALSE]
   /\ ticketOf = [c \in Calls |-> -1]
   /\ now = 0
-  /\ temp = {}
   /\ afterPass = FALSE
-  /\ budgetFloor = Budget
   /\ ticketOrdered = TRUE
-  /\ nestedDone = FALSE
 
 \* Queue::join: under state.lock, read the line, write the waiter record, and
 \* run the pass. The waiter's own process keeps the flock on the new file.
@@ -182,16 +207,14 @@ Join(c) ==
     /\ stage' = [stage EXCEPT ![c] = IF admitted THEN "holder" ELSE "waiting"]
     /\ wrapperAlive' = [wrapperAlive EXCEPT ![c] = TRUE]
     /\ ticketOf' = [ticketOf EXCEPT ![c] = t]
-    /\ budgetFloor' = IF admitted THEN JoinBudget(c, t) ELSE budgetFloor
     /\ ticketOrdered' = (ticketOrdered /\ (takeback \/ t > MaxOnDisk))
     /\ afterPass' = TRUE
-    /\ temp' = {}
-    /\ UNCHANGED <<childAlive, spawned, now, nestedDone>>
+    /\ UNCHANGED <<childAlive, spawned, now>>
 
 \* Queue::poll: one pass. Only the caller's own record can become a holder.
 Poll(c) ==
   LET t == ticketOf[c]
-      lost == ~(kind[t] = "waiting" /\ recOwner[t] = c)
+      lost == ~Ours(c)
       admitted == ~lost /\ t \in PassPrefix(c)
       p == AdmitPointsFor(recOwner, t, PrefixBudget(c))
   IN
@@ -213,15 +236,13 @@ Poll(c) ==
                                   ELSE "waiting"]
   /\ wrapperAlive' = [wrapperAlive EXCEPT ![c] = ~lost]
   /\ ticketOf' = [ticketOf EXCEPT ![c] = IF lost THEN -1 ELSE t]
-  /\ budgetFloor' = IF admitted THEN PassBudget(c) ELSE budgetFloor
   /\ afterPass' = TRUE
-  /\ temp' = {}
-  /\ UNCHANGED <<childAlive, spawned, now, ticketOrdered, nestedDone>>
+  /\ UNCHANGED <<childAlive, spawned, now, ticketOrdered>>
 
 \* Queue::give_up: a last pass, then a kept record unlocked, or admission.
 GiveUp(c) ==
   LET t == ticketOf[c]
-      lost == ~(kind[t] = "waiting" /\ recOwner[t] = c)
+      lost == ~Ours(c)
       admitted == ~lost /\ t \in PassPrefix(c)
       p == AdmitPointsFor(recOwner, t, PrefixBudget(c))
       kept == ~lost /\ ~admitted
@@ -247,10 +268,8 @@ GiveUp(c) ==
                                   ELSE "kept"]
   /\ wrapperAlive' = [wrapperAlive EXCEPT ![c] = admitted]
   /\ ticketOf' = [ticketOf EXCEPT ![c] = IF admitted THEN t ELSE -1]
-  /\ budgetFloor' = IF admitted THEN PassBudget(c) ELSE budgetFloor
   /\ afterPass' = TRUE
-  /\ temp' = {}
-  /\ UNCHANGED <<childAlive, spawned, now, ticketOrdered, nestedDone>>
+  /\ UNCHANGED <<childAlive, spawned, now, ticketOrdered>>
 
 \* The command inherits the holder lock, so the slot lives until it exits.
 SpawnChild(c) ==
@@ -262,7 +281,7 @@ SpawnChild(c) ==
   /\ childAlive' = [childAlive EXCEPT ![c] = TRUE]
   /\ afterPass' = FALSE
   /\ UNCHANGED <<kind, points, keptUntil, recOwner, stage, wrapperAlive,
-                  ticketOf, now, temp, budgetFloor, ticketOrdered, nestedDone>>
+                  ticketOf, now, ticketOrdered>>
 
 ChildExits(c) ==
   /\ childAlive[c]
@@ -270,7 +289,7 @@ ChildExits(c) ==
   /\ spawned' = [spawned EXCEPT ![c] = IF stage[c] = "done" THEN FALSE ELSE spawned[c]]
   /\ afterPass' = FALSE
   /\ UNCHANGED <<kind, points, keptUntil, recOwner, stage, wrapperAlive,
-                  ticketOf, now, temp, budgetFloor, ticketOrdered, nestedDone>>
+                  ticketOf, now, ticketOrdered>>
 
 CommandDone(c) ==
   /\ stage[c] = "holder"
@@ -281,8 +300,7 @@ CommandDone(c) ==
   /\ ticketOf' = [ticketOf EXCEPT ![c] = -1]
   /\ spawned' = [spawned EXCEPT ![c] = FALSE]
   /\ afterPass' = FALSE
-  /\ UNCHANGED <<kind, points, keptUntil, recOwner, childAlive, now, temp,
-                  budgetFloor, ticketOrdered, nestedDone>>
+  /\ UNCHANGED <<kind, points, keptUntil, recOwner, childAlive, now, ticketOrdered>>
 
 \* kill -9 of any process of the call. Every flock it held is gone.
 Crash(c) ==
@@ -291,11 +309,9 @@ Crash(c) ==
   /\ wrapperAlive' = [wrapperAlive EXCEPT ![c] = FALSE]
   /\ stage' = [stage EXCEPT ![c] = "done"]
   /\ ticketOf' = [ticketOf EXCEPT ![c] = -1]
-  /\ temp' = temp \union {c}
   /\ spawned' = [spawned EXCEPT ![c] = IF childAlive[c] THEN spawned[c] ELSE FALSE]
   /\ afterPass' = FALSE
-  /\ UNCHANGED <<kind, points, keptUntil, recOwner, childAlive, now,
-                  budgetFloor, ticketOrdered, nestedDone>>
+  /\ UNCHANGED <<kind, points, keptUntil, recOwner, childAlive, now, ticketOrdered>>
 
 \* A record file that cannot be parsed. Home::read removes it and warns.
 Damage(t) ==
@@ -305,16 +321,7 @@ Damage(t) ==
   /\ points' = [points EXCEPT ![t] = 1]
   /\ keptUntil' = [keptUntil EXCEPT ![t] = 0]
   /\ afterPass' = FALSE
-  /\ UNCHANGED <<stage, wrapperAlive, childAlive, spawned, ticketOf, now, temp,
-                  budgetFloor, ticketOrdered, nestedDone>>
-
-\* run.rs: HOGTOP_HELD names a live record, so the call runs at once.
-Nested ==
-  /\ ~nestedDone
-  /\ LiveHolders # {}
-  /\ nestedDone' = TRUE
-  /\ UNCHANGED <<kind, points, keptUntil, recOwner, stage, wrapperAlive,
-                  childAlive, spawned, ticketOf, now, temp, afterPass, budgetFloor,
+  /\ UNCHANGED <<stage, wrapperAlive, childAlive, spawned, ticketOf, now,
                   ticketOrdered>>
 
 Tick ==
@@ -322,10 +329,7 @@ Tick ==
   /\ now' = now + 1
   /\ afterPass' = FALSE
   /\ UNCHANGED <<kind, points, keptUntil, recOwner, stage, wrapperAlive,
-                  childAlive, spawned, ticketOf, temp, budgetFloor, ticketOrdered,
-                  nestedDone>>
-
-Stutter == UNCHANGED vars
+                  childAlive, spawned, ticketOf, ticketOrdered>>
 
 Next ==
   \/ \E c \in Calls : Join(c)
@@ -336,9 +340,7 @@ Next ==
   \/ \E c \in Calls : CommandDone(c)
   \/ \E c \in Calls : Crash(c)
   \/ \E t \in Tickets : Damage(t)
-  \/ Nested
   \/ Tick
-  \/ Stutter
 
 \* The queue's passes and the command's exit take turns. Crashes and giving
 \* up are the environment's, so they get no fairness.
@@ -351,26 +353,47 @@ Fairness ==
 
 Spec == Init /\ [][Next]_vars /\ Fairness
 
-\* Safety: the live holders always fit the smallest budget in force when the
-\* newest holder was admitted.
-BudgetFloorHolds == SumPoints(LiveHolders) <= budgetFloor
+\* Safety: the live points fit the budget of every live holder, so a caller
+\* with a smaller budget never finds the budget already overrun.
+EveryHolderBudget ==
+  \A t \in LiveHolders : SumPoints(LiveHolders) <= CallBudget(recOwner[t])
 
-\* A cost above every budget takes the whole budget, so it runs alone.
+\* Safety: a holder whose cost is above every budget is the only holder.
 OversizeAlone ==
   \A t \in LiveHolders : CallCost(recOwner[t]) > Budget => LiveHolders = {t}
 
 \* Safety: every new ticket is above every ticket on disk at that join.
 TicketOrder == ticketOrdered
 
-\* Safety: after a pass, no dead or damaged record is left, and no expired
-\* kept place. A kept place in the future may stay.
+\* Safety: after a pass, no dead or damaged record is left, and no kept place
+\* has expired. A kept place in the future may stay.
 Swept ==
   afterPass =>
-    /\ temp = {}
-    /\ \A t \in Tickets :
-         \/ kind[t] = "none"
-         \/ (kind[t] = "kept" /\ keptUntil[t] > now)
-         \/ (kind[t] \in {"waiting", "holder"} /\ LockLive(t))
+    \A t \in Tickets :
+      \/ kind[t] = "none"
+      \/ (kind[t] = "kept" /\ keptUntil[t] > now)
+      \/ (kind[t] \in {"waiting", "holder"} /\ LockLive(t))
+
+\* Safety: a call that becomes a holder had no live waiter ahead of it in line
+\* order.
+HeadFirst ==
+  [][\A c \in Calls :
+      (stage[c] # "holder" /\ stage'[c] = "holder") =>
+        ~\E u \in LiveLine : Ahead(recOwner, u, c, ticketOf'[c])]_vars
+
+\* Safety: a call that becomes a holder had no live waiter of its class with a
+\* lower ticket, so agents keep first-come order among themselves.
+FirstCome ==
+  [][\A c \in Calls :
+      (stage[c] # "holder" /\ stage'[c] = "holder") =>
+        ~\E u \in LiveLine :
+          RankFor(recOwner, u) = RankOf(c) /\ u < ticketOf'[c]]_vars
+
+\* Safety: a call becomes a holder only under a record it wrote itself.
+OwnAdmission ==
+  [][\A c \in Calls :
+      (stage[c] # "holder" /\ stage'[c] = "holder") =>
+        recOwner'[ticketOf'[c]] = c]_vars
 
 \* Liveness: a waiter that stays a waiter is admitted.
 Liveness ==

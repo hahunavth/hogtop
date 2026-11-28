@@ -26,11 +26,18 @@ covered=(
 passing=(
   "queue.cfg|No error has been found."
   "queue-live.cfg|No error has been found."
+  "queue-reuse.cfg|No error has been found."
 )
 breaking=(
-  "breaks/no-cost-check.cfg|Invariant BudgetFloorHolds is violated."
-  "breaks/skip-smallest.cfg|Invariant BudgetFloorHolds is violated."
-  "breaks/counter-ticket.cfg|Invariant TicketOrder is violated."
+  "breaks/no-cost-check.cfg|Invariant EveryHolderBudget is violated."
+  "breaks/skip-smallest.cfg|Invariant EveryHolderBudget is violated."
+  "breaks/ignore-holder-budget.cfg|Invariant EveryHolderBudget is violated."
+  "breaks/oversize-company.cfg|Invariant OversizeAlone is violated."
+  "breaks/skip-head.cfg|Action property HeadFirst is violated."
+  "breaks/prefix-admit.cfg|Action property FirstCome is violated."
+  "breaks/live-ticket.cfg|Invariant TicketOrder is violated."
+  "breaks/keep-dead.cfg|Invariant Swept is violated."
+  "breaks/ticket-only.cfg|Action property OwnAdmission is violated."
   "breaks/no-poll-fairness.cfg|Temporal properties were violated."
 )
 
@@ -42,6 +49,12 @@ usage: formal/queue/check.sh [--check-sync | --write-sync]
   --check-sync   compare the code with sync.sha256
   --write-sync   record the current hashes and commit in sync.sha256
 EOF
+}
+
+cleanup() {
+  if [ -n "${run_dir:-}" ] && [ "${keep_run:-0}" -eq 0 ]; then
+    rm -rf "$run_dir"
+  fi
 }
 
 hash_file() {
@@ -77,12 +90,12 @@ fetch_jar() {
 }
 
 find_java() {
-  if command -v java >/dev/null 2>&1; then
+  if java -version >/dev/null 2>&1; then
     java_cmd=(java)
-  elif command -v mise >/dev/null 2>&1; then
+  elif command -v mise >/dev/null 2>&1 && mise exec java@21 -- java -version >/dev/null 2>&1; then
     java_cmd=(mise exec java@21 -- java)
   else
-    echo "check.sh: needs java on PATH, or mise" >&2
+    echo "check.sh: needs a java that runs (java -version), or mise with java@21" >&2
     exit 2
   fi
 }
@@ -153,12 +166,11 @@ write_sync() {
 run_config() {
   local cfg=$1 expect=$2 must=$3 name log status
   name=$(basename "$cfg" .cfg)
-  log="$cache/states/$name/tlc.log"
-  rm -rf "$cache/states/$name"
-  mkdir -p "$cache/states/$name"
+  log="$run_dir/$name.log"
+  mkdir -p "$run_dir/states/$name"
   status=0
   ( cd "$here" && "${java_cmd[@]}" -XX:+UseParallelGC -cp "$jar" tlc2.TLC \
-      -metadir "$cache/states/$name" -config "$cfg" -workers 2 queue.tla ) > "$log" 2>&1 || status=$?
+      -metadir "$run_dir/states/$name" -config "$cfg" -workers 2 queue.tla ) > "$log" 2>&1 || status=$?
   if grep -qF -- "$expect" "$log"; then
     case "$must:$status" in
       pass:0) echo "PASS $cfg: $expect" ;;
@@ -187,6 +199,8 @@ run_config() {
 
 main() {
   fail=0
+  keep_run=0
+  run_dir=""
   case "${1:-}" in
     --check-sync) check_sync; return ;;
     --write-sync) write_sync; return ;;
@@ -201,6 +215,9 @@ main() {
   check_sync
   find_java
   fetch_jar
+  local state_root="${TMPDIR:-/tmp}"
+  run_dir=$(mktemp -d "${state_root%/}/hogtop-formal.XXXXXX")
+  trap cleanup EXIT
   local entry
   for entry in "${passing[@]}"; do
     run_config "${entry%|*}" "${entry#*|}" pass
@@ -210,7 +227,8 @@ main() {
   done
   local total=$((${#passing[@]} + ${#breaking[@]}))
   if [ "$fail" -ne 0 ]; then
-    echo "check.sh: $fail of $total checks failed" >&2
+    keep_run=1
+    echo "check.sh: $fail of $total checks failed; the TLC logs stay in $run_dir" >&2
     exit 1
   fi
   echo "check.sh: all $total checks pass"
