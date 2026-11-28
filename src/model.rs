@@ -19,7 +19,19 @@ pub struct Pid(pub u32);
 
 /// A share of the queue's budget. The budget defaults to a quarter of the cores.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "u32")]
 pub struct BudgetPoints(pub u32);
+
+impl TryFrom<u32> for BudgetPoints {
+    type Error = &'static str;
+
+    fn try_from(points: u32) -> Result<Self, Self::Error> {
+        match points {
+            0 => Err("budget points start at 1"),
+            points => Ok(Self(points)),
+        }
+    }
+}
 
 /// The machine the samples come from.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

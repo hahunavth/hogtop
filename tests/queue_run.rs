@@ -2,7 +2,8 @@ mod queue_support;
 
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 
-use hogtop::model::Pid;
+use hogtop::model::{BudgetPoints, Holder, Pid, Ticket};
+use hogtop::queue::Record;
 
 use queue_support::{TestQueue, finish, output, read, send, status, stderr, stdout};
 
@@ -185,6 +186,30 @@ fn a_damaged_record_file_costs_only_that_record() {
         assert!(warnings.contains(name), "no warning for {name}: {warnings}");
         assert!(!live.join(name).exists(), "{name} is still there");
     }
+}
+
+#[test]
+fn a_live_record_with_a_budget_of_zero_is_damaged() {
+    let queue = TestQueue::new(1);
+    let mut wrapper = queue.blocker("a").spawn().expect("hogtop starts");
+    queue.wait_for_file("a.started");
+    let holder = queue.holders().remove(0);
+    queue.release("a");
+    assert_eq!(finish(&mut wrapper).code(), Some(0));
+
+    let zero = Holder {
+        ticket: Ticket(7),
+        budget: BudgetPoints(0),
+        ..holder
+    };
+    let path = queue.home().join("live").join("7.json");
+    std::fs::write(&path, serde_json::to_string(&Record::Holder(zero)).unwrap()).unwrap();
+    let held = std::fs::File::open(&path).unwrap();
+    rustix::fs::flock(&held, rustix::fs::FlockOperation::LockExclusive).unwrap();
+
+    let printed = output(&mut queue.hogtop(&["--", "true"]));
+    assert_eq!(printed.status.code(), Some(0), "{}", stderr(&printed));
+    assert!(stderr(&printed).contains("7.json"), "{}", stderr(&printed));
 }
 
 #[test]
