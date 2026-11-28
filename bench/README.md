@@ -17,7 +17,6 @@ With hogtop, each session takes one budget point. The default budget is a quarte
 ## What it measures
 
 - **Session wall time.** The time from the start of the run until that session exits, in finish order: first, second, and last. With hogtop, the queue wait counts toward the session that waited.
-- **Total wall time.** The time from the start of the first session until the last session exits.
 - **Workers per suite.** The worker count each suite used, from the line the suite prints.
 - **Peak suite workers.** The most suite workers that ran at once, from the start and end time that each worker reports. The bench counts only its own workers, so other work on the machine does not raise this number.
 - **Peak memory rise and peak swap rise.** The highest sample during a run minus the value just before the run began. Both are system-wide and sampled every 200 ms. A machine that already uses memory or swap does not inflate the result.
@@ -31,7 +30,7 @@ With hogtop, each session takes one budget point. The default budget is a quarte
 
 ## What the numbers show
 
-For CPU-only work, plain mode has the shortest total wall time, because nothing waits. The queue can make the total longer. It lowers peak memory and swap, and it keeps each session's time predictable: a session either runs at once with a fixed worker count or waits for a slot. Whether it waits depends on the core count, as above. The table reports the numbers; it does not pick a winner.
+For CPU-only work, plain mode finishes first, because nothing waits. The queue can make the run longer. It lowers peak memory and swap, and it keeps each session's time predictable: a session either runs at once with a fixed worker count or waits for a slot. Whether it waits depends on the core count, as above. The table reports the numbers; it does not pick a winner.
 
 ## Run it
 
