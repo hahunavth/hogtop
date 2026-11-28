@@ -1,5 +1,3 @@
-//! Owner resolution and workload grouping on a recorded process table.
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -15,7 +13,6 @@ fn processes() -> Vec<Proc> {
     serde_json::from_str(include_str!("fixtures/processes.json")).unwrap()
 }
 
-/// The fixture's repositories.
 fn worktree_of(folder: &Path) -> Option<Worktree> {
     let roots = [
         "/home/dev/work/app-a",
@@ -60,7 +57,6 @@ fn workload<'a>(attribution: &'a Attribution, label: &str) -> &'a Workload {
         .unwrap_or_else(|| panic!("no {label} workload"))
 }
 
-/// Every workload, then every session share, then the unowned share.
 fn shares(attribution: &Attribution) -> impl Iterator<Item = (&[Member], Sample)> {
     let workloads = attribution
         .workloads
@@ -94,8 +90,6 @@ fn a_process_belongs_to_its_nearest_agent_ancestor() {
     assert_eq!(claude.session.kind, AgentKind::Claude);
     assert_eq!(claude.session.started_at, UnixMillis(4_000));
     assert_eq!(claude.worktree, worktree("/home/dev/work/app-a"));
-    // yes -> zsh -> claude: both below the agent, the agent itself, and the
-    // bundled grep that runs as the claude executable under another name.
     assert_eq!(pids(&claude.members), vec![102, 103, 104, 105, 107]);
 }
 
@@ -115,7 +109,6 @@ fn an_agent_run_by_an_interpreter_is_found_by_its_script() {
     let attribution = attributed();
     let codex = session(&attribution, 200);
     assert_eq!(codex.session.kind, AgentKind::Codex);
-    // The shell and pnpm above vitest, and an editor on a vitest config file.
     assert_eq!(pids(&codex.members), vec![200, 201, 202, 214]);
 }
 
@@ -127,7 +120,6 @@ fn a_workload_is_the_tree_under_its_topmost_heavy_command() {
     assert_eq!(vitest.owner.agent.as_ref().unwrap().pid, Pid(200));
     assert_eq!(vitest.owner.worktree, worktree("/home/dev/work/app-b"));
     assert_eq!(vitest.since, UnixMillis(9_000));
-    // The root, its 9 workers (which match vitest too), and an esbuild child.
     assert_eq!(pids(&vitest.members), (203..=213).collect::<Vec<_>>());
     assert_eq!(vitest.sample.processes, 11);
     assert_eq!(vitest.sample.cpu_percent, 20.0 + 9.0 * 90.0 + 1.0);
@@ -138,7 +130,6 @@ fn a_workload_is_the_tree_under_its_topmost_heavy_command() {
 #[test]
 fn an_agent_started_by_a_heavy_command_is_never_part_of_its_workload() {
     let attribution = attributed();
-    // zsh -> cargo run -> codex -> zsh: the codex session keeps its own processes.
     assert_eq!(pids(&session(&attribution, 602).members), vec![602, 603]);
     let cargo_run = attribution
         .workloads
@@ -168,8 +159,6 @@ fn a_persons_heavy_command_is_a_workload_with_no_agent() {
 fn processes_with_no_agent_ancestor_and_no_workload_are_unowned() {
     let attribution = attributed();
     let unowned = &attribution.unowned;
-    // launchd, the terminal app, login, three person shells, top, the
-    // children of a reused pid, and a process whose parent is gone.
     assert_eq!(
         pids(&unowned.members),
         vec![1, 90, 100, 101, 199, 300, 303, 401, 402, 500, 600]
@@ -280,7 +269,6 @@ fn heavy_commands_match_on_executable_and_arguments() {
     }
 }
 
-/// A process of a recorded Linux machine, 10% of a core and 10 MiB each.
 fn linux(pid: u32, parent: u32, argv: &[&str]) -> Proc {
     Proc {
         pid: Pid(pid),
@@ -330,9 +318,6 @@ fn a_process_inside_a_container_is_counted_once_by_the_container() {
             ],
         )
     };
-    // Native Docker on Linux: each container's processes run on the host
-    // below its runtime shim. A Podman container that this engine does not
-    // list stays with the processes.
     let processes = vec![
         linux(2, 1, &["/sbin/init"]),
         linux(10, 2, &["/usr/bin/containerd"]),
@@ -389,7 +374,6 @@ fn a_process_inside_a_container_is_counted_once_by_the_container() {
     expected.sort();
     assert_eq!(members, expected.iter().collect::<Vec<_>>());
 
-    // The vitest run inside container c is that container's use, not a workload.
     assert_eq!(
         labels(&attribution),
         [
@@ -435,12 +419,10 @@ fn a_heavy_command_names_the_hogtop_call_it_runs_under() {
         ),
         linux(22, 21, &["hogtop", "--", "cargo", "test"]),
         linux(23, 22, &["cargo", "test"]),
-        // Skipped the queue: no wrapper, or one above the agent.
         linux(30, 10, &["cargo", "build"]),
         linux(40, 2, &["hogtop", "--", "sh", "-c", "codex"]),
         linux(41, 40, &["node", "/usr/local/bin/codex"]),
         linux(42, 41, &["go", "test", "./..."]),
-        // hogtop run as a script is never a heavy command; the view is no wrapper.
         linux(
             50,
             10,

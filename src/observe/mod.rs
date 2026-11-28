@@ -53,7 +53,6 @@ impl Observer {
             docker: DockerReader::default(),
         };
         process::refresh_all(&mut observer.system);
-        // The first read only sets the CPU counters; a failure shows in `observe`.
         let _ = observer.docker.read(&default_socket_candidates());
         Ok(observer)
     }
@@ -94,7 +93,7 @@ impl Observer {
 
 /// The owner of the calling process: its nearest agent ancestor and the
 /// worktree of its cwd. The queue uses it to order the line and to match a
-/// kept place. It reads only this process's ancestors, not the whole table.
+/// kept place.
 pub fn current_owner() -> Owner {
     let me = Pid(std::process::id());
     let table = ProcessTable::new(ancestors(me));
@@ -108,7 +107,6 @@ pub fn current_owner() -> Owner {
     }
 }
 
-/// The process and its ancestors, read one at a time.
 fn ancestors(pid: Pid) -> Vec<Proc> {
     let Ok(mut system) = System::new() else {
         return Vec::new();

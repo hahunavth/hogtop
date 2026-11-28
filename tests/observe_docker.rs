@@ -1,5 +1,3 @@
-//! Docker over its Unix socket, against recorded engine responses. No real Docker.
-
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
@@ -91,8 +89,6 @@ fn cpu_percent_is_cpu_time_over_the_engines_read_times() {
     assert_eq!(cpu_percent(reading(0, 0), reading(0, 0)), 0.0);
 }
 
-/// Answers each GET on a Unix socket with what `respond` returns for its
-/// path, one request per connection.
 fn engine(folder: &Path, respond: impl Fn(&str) -> Vec<u8> + Send + 'static) -> PathBuf {
     let socket = folder.join("docker.sock");
     let listener = UnixListener::bind(&socket).unwrap();
@@ -101,7 +97,6 @@ fn engine(folder: &Path, respond: impl Fn(&str) -> Vec<u8> + Send + 'static) -> 
             let mut stream = stream.unwrap();
             let mut request_line = String::new();
             let mut reader = BufReader::new(&stream);
-            // A socket probe connects and closes without a request.
             if reader.read_line(&mut request_line).unwrap_or(0) == 0 {
                 continue;
             }
@@ -129,7 +124,6 @@ fn json(body: &[u8]) -> Vec<u8> {
     response
 }
 
-/// Serves the recorded responses.
 fn fake_engine(folder: &Path) -> PathBuf {
     engine(folder, |path| {
         if path == "/info" {
@@ -150,7 +144,6 @@ fn fake_engine(folder: &Path) -> PathBuf {
     })
 }
 
-/// A list with one running container of the `demo` project.
 fn one_container() -> Vec<u8> {
     json(
         format!(
@@ -161,7 +154,6 @@ fn one_container() -> Vec<u8> {
     )
 }
 
-/// A one-shot stats body: `cpu_ns` of CPU time at `read`, and no preread.
 fn stats(read: &str, cpu_ns: u64) -> Vec<u8> {
     json(
         format!(
@@ -183,7 +175,6 @@ fn container_cpu_is_the_cpu_time_between_two_reads_over_their_read_times() {
             } else if path == "/containers/json" {
                 one_container()
             } else if path.contains("/stats?") {
-                // 250 ms of CPU time over 500 ms between the engine's reads.
                 match reads.fetch_add(1, Ordering::SeqCst) {
                     0 => stats("2026-11-28T09:00:00Z", 10_000_000_000),
                     _ => stats("2026-11-28T09:00:00.5Z", 10_250_000_000),
@@ -215,7 +206,6 @@ fn a_restarted_container_gets_its_new_start_time() {
             } else if path == "/containers/json" {
                 one_container()
             } else if path.contains("/stats?") {
-                // `docker restart` between the second and third read resets the CPU counter.
                 match reads.fetch_add(1, Ordering::SeqCst) {
                     0 => stats("2026-11-28T09:00:00Z", 10_000_000_000),
                     1 => stats("2026-11-28T09:00:01Z", 11_000_000_000),
@@ -278,8 +268,6 @@ fn a_compose_project_is_one_workload_owned_by_its_working_dirs_worktree() {
             worktree: worktree(Path::new("/home/dev/work/app-a"))
         }
     );
-    // The project is up since its earliest container started, the second one
-    // listed, not since it was created.
     assert_eq!(demo.since, UnixMillis(1_795_780_200_000));
     assert_eq!(
         demo.members,
@@ -288,7 +276,6 @@ fn a_compose_project_is_one_workload_owned_by_its_working_dirs_worktree() {
     assert_eq!(demo.sample.processes, 22);
     assert_eq!(demo.sample.resident, Bytes(2 * (45_367_296 - 17_403_904)));
 
-    // Containers of no project are unowned, and each container is counted once.
     assert_eq!(
         attribution.unowned.members,
         vec![Member::Container(id('c')), Member::Container(id('d'))]
@@ -308,7 +295,6 @@ fn an_engine_that_is_not_there_is_an_error_not_a_panic() {
     );
 }
 
-/// Writes a context, and makes it `currentContext` in `config.json`.
 fn write_context(docker_config: &Path, name: &str, host: &str) {
     let digest: String = Sha256::digest(name.as_bytes())
         .iter()
@@ -409,7 +395,6 @@ fn the_default_context_and_a_missing_config_fall_through_to_the_defaults() {
 fn the_first_candidate_that_accepts_a_connection_wins() {
     let folder = tempfile::tempdir().unwrap();
     let missing = folder.path().join("missing.sock");
-    // The socket file of an engine that stopped: it exists and refuses connections.
     let stale = folder.path().join("stale.sock");
     drop(UnixListener::bind(&stale).unwrap());
     let live = fake_engine(folder.path());
@@ -425,8 +410,6 @@ fn the_first_candidate_that_accepts_a_connection_wins() {
     );
 }
 
-/// Reads each request, then answers with `response` one byte at a time,
-/// 20 ms apart: a whole, valid answer that takes seconds to arrive.
 fn trickling_engine(folder: &Path, response: &'static [u8]) -> PathBuf {
     let socket = folder.join("slow.sock");
     let listener = UnixListener::bind(&socket).unwrap();
@@ -464,8 +447,6 @@ fn a_request_ends_at_its_deadline_however_the_bytes_trickle() {
     assert!(http::timed_out(&error), "{error:#}");
 }
 
-/// Accepts connections and reads their request line, then never answers.
-/// Sends each request's path, so a test can see what reached the engine.
 fn frozen_engine(folder: &Path) -> (PathBuf, mpsc::Receiver<String>) {
     let socket = folder.join("frozen.sock");
     let listener = UnixListener::bind(&socket).unwrap();
@@ -504,8 +485,6 @@ fn a_frozen_engine_costs_one_read_then_the_reader_backs_off() {
     let paused = reader.read(std::slice::from_ref(&socket)).unwrap_err();
     assert!(format!("{paused:#}").contains("next try in"), "{paused:#}");
 
-    // The engine handles connections in order, so once it reports this
-    // marker it has reported every request the reader sent.
     let mut marker = std::os::unix::net::UnixStream::connect(&socket).unwrap();
     marker.write_all(b"GET /marker HTTP/1.1\r\n\r\n").unwrap();
     let reached: Vec<String> = paths.iter().take_while(|path| path != "/marker").collect();
@@ -527,7 +506,6 @@ fn a_read_ends_when_its_budget_is_spent_though_each_request_is_in_time() {
             json(br#"{"State":{"StartedAt":"2026-11-28T08:00:00Z"}}"#)
         }
     });
-    // Four containers at 150 ms each fit the request limit, not the budget.
     let mut reader = DockerReader::new(Limits {
         request: Duration::from_secs(1),
         pass: Duration::from_millis(300),

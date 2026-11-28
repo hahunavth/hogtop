@@ -104,7 +104,6 @@ pub struct Workload {
     pub owner: Owner,
     pub kind: WorkloadKind,
     /// Start of the root process, or the earliest start of the project's running containers.
-    /// With a low `sample.cpu_percent`, it tells the view a stack is idle.
     pub since: UnixMillis,
     pub members: Vec<Member>,
     /// `processes` is the worker fan-out: every process of the command, or every

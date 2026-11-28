@@ -1,6 +1,3 @@
-//! Owner resolution and workload grouping: a pure function from one process
-//! table and one container list to workloads, session shares and the unowned share.
-
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -40,7 +37,6 @@ impl ProcessTable {
         (parent.pid != process.pid && parent.started_at <= process.started_at).then_some(parent)
     }
 
-    /// The process, then its ancestors, nearest first.
     fn lineage<'a>(&'a self, process: &'a Proc) -> impl Iterator<Item = &'a Proc> {
         std::iter::successors(Some(process), |process| self.parent(process)).take(self.by_pid.len())
     }
@@ -56,8 +52,6 @@ impl ProcessTable {
         })
     }
 
-    /// Whether the process runs inside one of these containers: a runtime
-    /// shim of one of them is among its ancestors.
     fn in_container(&self, process: &Proc, containers: &HashSet<&str>) -> bool {
         self.lineage(process)
             .skip(1)
@@ -65,14 +59,11 @@ impl ProcessTable {
             .any(|id| containers.contains(id))
     }
 
-    /// The process, then its ancestors up to but not including its agent.
     fn below_agent<'a>(&'a self, process: &'a Proc) -> impl Iterator<Item = &'a Proc> {
         self.lineage(process)
             .take_while(|ancestor| agent_kind(ancestor).is_none())
     }
 
-    /// The topmost heavy command at or above the process and below its agent.
-    /// An agent is never part of a workload.
     fn workload_root<'a>(&'a self, process: &'a Proc) -> Option<(&'a Proc, &'static str)> {
         self.below_agent(process)
             .filter_map(|ancestor| heavy_label(ancestor).map(|label| (ancestor, label)))

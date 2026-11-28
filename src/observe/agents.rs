@@ -1,12 +1,9 @@
-//! The agent kinds hogtop knows. A new agent is one row.
-
 use crate::model::AgentKind;
 
 use super::process::Proc;
 
 pub struct AgentRow {
     pub kind: AgentKind,
-    /// The name its process runs as, see [`Proc::executables`].
     pub executable: &'static str,
 }
 
@@ -33,7 +30,6 @@ pub const AGENTS: &[AgentRow] = &[
     },
 ];
 
-/// The agent kind this process is, if it is an agent.
 pub fn agent_kind(process: &Proc) -> Option<AgentKind> {
     AGENTS
         .iter()

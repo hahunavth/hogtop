@@ -1,5 +1,3 @@
-//! One row of the process table, and reading it through sysinfo.
-
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -7,7 +5,7 @@ use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
 use crate::model::{Bytes, Pid, UnixMillis};
 
-/// A process as one sample sees it. Tests load recorded tables of these.
+/// A process as one sample sees it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Proc {
     pub pid: Pid,
@@ -67,8 +65,8 @@ fn file_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
-/// What every refresh reads. The cwd and argv change when a shell runs `cd`
-/// or `exec`, so they are read every time.
+/// The cwd and argv change when a shell runs `cd` or `exec`, so they are read
+/// every time.
 pub(crate) fn refresh_kind() -> ProcessRefreshKind {
     ProcessRefreshKind::nothing()
         .with_cpu()
@@ -78,12 +76,10 @@ pub(crate) fn refresh_kind() -> ProcessRefreshKind {
         .without_tasks()
 }
 
-/// Refreshes every process. CPU percent covers the time since the previous call.
 pub(crate) fn refresh_all(system: &mut System) {
     system.refresh_processes_specifics(ProcessesToUpdate::All, true, refresh_kind());
 }
 
-/// The process table as of the last refresh.
 pub(crate) fn table(system: &System) -> Vec<Proc> {
     system
         .processes()

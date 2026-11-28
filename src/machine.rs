@@ -20,8 +20,8 @@ pub fn read(system: &mut System) -> Machine {
     }
 }
 
-/// Logical cores. Apple silicon reports performance cores as perflevel 0 and
-/// efficiency cores as perflevel 1; other machines report every core as performance.
+/// Apple silicon reports performance cores as perflevel 0 and efficiency cores
+/// as perflevel 1.
 fn cores() -> Cores {
     #[cfg(target_os = "macos")]
     if let Some(performance) = sysctl_u32(c"hw.perflevel0.logicalcpu") {

@@ -1,5 +1,3 @@
-//! Containers from the Docker Engine API over its Unix socket.
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -57,7 +55,6 @@ pub fn socket_candidates(
     candidates
 }
 
-/// The candidates of this process's environment.
 pub fn default_socket_candidates() -> Vec<PathBuf> {
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
@@ -260,7 +257,6 @@ pub fn cpu_percent(before: CpuReading, after: CpuReading) -> f32 {
     (after.total.saturating_sub(before.total).as_secs_f64() / elapsed.as_secs_f64() * 100.0) as f32
 }
 
-/// Parses `GET /containers/{id}/json` into the time the container last started.
 pub fn parse_started_at(body: &[u8]) -> anyhow::Result<UnixMillis> {
     #[derive(Deserialize)]
     #[serde(rename_all = "PascalCase")]
@@ -278,8 +274,6 @@ pub fn parse_started_at(body: &[u8]) -> anyhow::Result<UnixMillis> {
         .with_context(|| format!("bad StartedAt {:?}", inspect.state.started_at))
 }
 
-/// Parses the engine's UTC timestamps, `2026-11-27T11:55:56.76605371Z`, into
-/// the time since the Unix epoch. Times before the epoch are `None`.
 fn parse_utc(text: &str) -> Option<Duration> {
     let (date, time) = text.strip_suffix('Z')?.split_once('T')?;
     let mut date = date.splitn(3, '-').map(str::parse::<i64>);
@@ -303,7 +297,6 @@ fn parse_utc(text: &str) -> Option<Duration> {
     Some(Duration::new(u64::try_from(seconds).ok()?, nanos))
 }
 
-/// Parses `GET /info` into the limits of the engine's VM.
 pub fn parse_info(body: &[u8]) -> anyhow::Result<DockerVm> {
     #[derive(Deserialize)]
     #[serde(rename_all = "PascalCase")]
@@ -353,7 +346,6 @@ pub struct Reading {
 pub struct DockerReader {
     limits: Limits,
     kept: HashMap<ContainerId, Kept>,
-    /// After a read that ran out of time, the next read waits until then.
     paused_until: Option<Instant>,
 }
 
@@ -400,7 +392,6 @@ impl DockerReader {
             // A container that stopped between the list and its stats has no use to count.
             let stats = unless_timed_out(get(&path).and_then(|body| parse_stats(&body)))?;
             let last = self.kept.get(&container.id).copied().unwrap_or_default();
-            // A CPU counter that went down belongs to a new run: the container restarted.
             let restarted = last
                 .cpu
                 .zip(stats)
@@ -439,16 +430,12 @@ impl DockerReader {
     }
 }
 
-/// What a reader keeps of a container from its last read. The start time
-/// stays while the container stays in the list and its CPU counter does not
-/// go down.
 #[derive(Clone, Copy, Default)]
 struct Kept {
     cpu: Option<CpuReading>,
     started: Option<UnixMillis>,
 }
 
-/// `None` for a failed request, unless it ran out of time: then the whole read fails.
 fn unless_timed_out<T>(result: anyhow::Result<T>) -> anyhow::Result<Option<T>> {
     match result {
         Ok(value) => Ok(Some(value)),

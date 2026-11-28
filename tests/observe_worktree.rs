@@ -1,5 +1,3 @@
-//! The worktree of a folder, and the owner of the calling process.
-
 use std::path::Path;
 
 use hogtop::model::Worktree;
@@ -38,8 +36,6 @@ fn the_worktree_is_the_nearest_folder_with_a_git_file_or_folder() {
 
 #[test]
 fn the_current_owner_has_the_worktree_of_the_cwd() {
-    // A temp repository, so the test also passes in a checkout without `.git`.
-    // The other test in this file uses absolute paths only, so the cwd change is safe.
     let base = tempfile::tempdir().unwrap();
     let repo = std::fs::canonicalize(base.path()).unwrap().join("repo");
     std::fs::create_dir_all(repo.join(".git")).unwrap();

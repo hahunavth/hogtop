@@ -1,6 +1,3 @@
-//! Prints a real sample of this machine. Run with
-//! `cargo test --test observe_live -- --ignored --nocapture`.
-
 use std::time::Instant;
 
 use hogtop::model::{Owner, WorkloadKind};

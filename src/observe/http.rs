@@ -9,7 +9,6 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail, ensure};
 
-/// The longest a connect may take, within the request's deadline.
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(250);
 
 /// The engine did not answer by the deadline.
@@ -82,7 +81,6 @@ pub fn connect(socket: &Path, deadline: Instant) -> anyhow::Result<UnixStream> {
     connected.with_context(|| format!("connecting to {}", socket.display()))
 }
 
-/// The time until `deadline`, or [`TimedOut`] once it has passed.
 fn left(deadline: Instant) -> Result<Duration, TimedOut> {
     deadline
         .checked_duration_since(Instant::now())
