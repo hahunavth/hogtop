@@ -1,6 +1,7 @@
 mod view_support;
 
-use hogtop::model::{AgentKind, ComposeProject, Pid, Worktree};
+use hogtop::model::{AgentKind, ComposeProject, Pid, UnixMillis, WaitState, Worktree};
+use hogtop::queue::Line;
 use hogtop::view::model::Sort;
 use hogtop::view::plain;
 use hogtop::view::text::screen;
@@ -197,6 +198,25 @@ fn the_queue_panel_shows_state_class_worktree_command_points_and_time() {
         rows[4],
         ["kept", "you", "other/app-a", "make", "1", "5m", "left"]
     );
+}
+
+#[test]
+fn a_kept_place_in_its_last_minute_shows_the_whole_time() {
+    let line = Line {
+        kept: vec![waiter(
+            2,
+            owner(None, OTHER_APP_A),
+            "make",
+            WaitState::Kept {
+                until: UnixMillis(NOW.0 + 30_000),
+            },
+        )],
+        ..Line::default()
+    };
+    let text = plain(&screen(&view_of(&snapshot(), line, Sort::Cpu), 100), false);
+    let kept = text.lines().find(|line| line.starts_with("kept")).unwrap();
+    assert!(kept.ends_with("30s left"), "{kept}");
+    assert!(!kept.contains('…'), "{kept}");
 }
 
 #[test]

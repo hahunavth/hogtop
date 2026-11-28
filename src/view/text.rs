@@ -340,7 +340,7 @@ fn work_name(view: &View, group: &Group, work: &Work) -> String {
 const STATE_WIDTH: usize = 8;
 const CLASS_WIDTH: usize = 8;
 const POINTS_WIDTH: usize = 3;
-const WAIT_WIDTH: usize = 7;
+const WAIT_WIDTH: usize = 8;
 
 fn queue(view: &View, out: &mut Out) {
     let fixed = STATE_WIDTH + 1 + CLASS_WIDTH + 1 + 1 + POINTS_WIDTH + 1 + WAIT_WIDTH + 1;
