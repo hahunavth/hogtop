@@ -38,6 +38,8 @@ fn sigint_counter(queue: &TestQueue) -> String {
     queue.file("count").to_string_lossy().into_owned()
 }
 
+const ROOM_FOR_A_FORWARDED_SIGINT: Duration = Duration::from_millis(500);
+
 #[test]
 fn ctrl_c_in_a_terminal_reaches_the_command_once() {
     let queue = TestQueue::new(1);
@@ -47,7 +49,7 @@ fn ctrl_c_in_a_terminal_reaches_the_command_once() {
     queue.wait_for_file("ready");
 
     terminal.press_ctrl_c();
-    thread::sleep(Duration::from_millis(500));
+    thread::sleep(ROOM_FOR_A_FORWARDED_SIGINT);
     std::fs::write(queue.file("stop"), "").unwrap();
 
     assert_eq!(finish(&mut wrapper).code(), Some(0));
