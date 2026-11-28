@@ -14,7 +14,7 @@ pub enum Decision {
 pub struct Pass {
     pub budget: BudgetPoints,
     pub decisions: Vec<Decision>,
-    pub waiting: Vec<(Ticket, u32)>,
+    pub points_ahead: Vec<(Ticket, u32)>,
 }
 
 pub fn admit(
@@ -63,7 +63,7 @@ pub fn admit(
     Pass {
         budget,
         decisions,
-        waiting,
+        points_ahead: waiting,
     }
 }
 
@@ -330,6 +330,6 @@ mod tests {
         let live = records.iter().map(Record::ticket).collect();
         let pass = admit(&records, &live, NOW, BudgetPoints(2));
         let expected = [(Ticket(2), 0), (Ticket(3), 1), (Ticket(4), 3)];
-        assert_eq!(pass.waiting, expected);
+        assert_eq!(pass.points_ahead, expected);
     }
 }

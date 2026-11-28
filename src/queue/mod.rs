@@ -201,7 +201,7 @@ impl Queue {
         }
         snapshot.waiter(place.ticket)?;
         let ahead = pass
-            .waiting
+            .points_ahead
             .iter()
             .find(|(ticket, _)| *ticket == place.ticket)
             .map_or(0, |(_, ahead)| *ahead);
