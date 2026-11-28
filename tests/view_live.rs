@@ -117,9 +117,7 @@ fn play(script: Vec<Option<Event>>) -> (App<Fixture>, Terminal<TestBackend>, u32
         },
     )
     .unwrap();
-    let ended = run(&mut terminal, &mut app, &mut Script(script.into()))
-        .expect("the loop ends on a quit key");
-    assert!(ended.is_none(), "a signal ended the loop");
+    run(&mut terminal, &mut app, &mut Script(script.into())).expect("the loop ends on a quit key");
     terminal.draw(|frame| app.draw(frame)).unwrap();
     (app, terminal, samples.get())
 }

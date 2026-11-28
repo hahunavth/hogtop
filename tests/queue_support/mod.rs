@@ -3,10 +3,11 @@
 use std::ffi::{CStr, CString};
 use std::fs::File;
 use std::io::{Read, Write};
-use std::os::fd::FromRawFd;
+use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -192,6 +193,8 @@ pub struct Terminal {
     master: File,
     path: CString,
     output: Arc<Mutex<Vec<u8>>>,
+    stop: Arc<AtomicBool>,
+    echo: Option<thread::JoinHandle<()>>,
 }
 
 /// `ptsname` returns a static buffer, so two tests must not call it at once.
@@ -200,7 +203,7 @@ static PTSNAME: Mutex<()> = Mutex::new(());
 impl Terminal {
     pub fn open() -> Self {
         // SAFETY: plain calls on a descriptor this function owns.
-        unsafe {
+        let (master, path) = unsafe {
             let master = libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC);
             assert!(
                 master >= 0,
@@ -213,26 +216,40 @@ impl Terminal {
                 let _guard = PTSNAME.lock().unwrap();
                 CStr::from_ptr(libc::ptsname(master)).to_owned()
             };
-            let master = File::from_raw_fd(master);
-            // A session leader waits at exit until the terminal's output is
-            // read, so keep reading it, and keep it for the tests to see.
-            let mut echo = master.try_clone().expect("a second master descriptor");
-            let output = Arc::new(Mutex::new(Vec::new()));
-            let seen = Arc::clone(&output);
-            thread::spawn(move || {
-                let mut sink = [0; 4096];
-                while let Ok(read) = echo.read(&mut sink) {
-                    if read == 0 {
-                        break;
-                    }
-                    seen.lock().unwrap().extend_from_slice(&sink[..read]);
+            (File::from_raw_fd(master), path)
+        };
+        // A session leader waits at exit until the terminal's output is
+        // read, so keep reading it, and keep it for the tests to see.
+        let mut echo = master.try_clone().expect("a second master descriptor");
+        let output = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&output);
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopping = Arc::clone(&stop);
+        let echo = thread::spawn(move || {
+            let mut sink = [0; 4096];
+            while !stopping.load(Ordering::Relaxed) {
+                let mut ready = libc::pollfd {
+                    fd: echo.as_raw_fd(),
+                    events: libc::POLLIN,
+                    revents: 0,
+                };
+                // SAFETY: poll reads one descriptor this thread owns and writes into `ready`.
+                if unsafe { libc::poll(&mut ready, 1, 50) } <= 0 {
+                    continue;
                 }
-            });
-            Self {
-                master,
-                path,
-                output,
+                match echo.read(&mut sink) {
+                    Ok(0) => break,
+                    Ok(read) => seen.lock().unwrap().extend_from_slice(&sink[..read]),
+                    Err(_) => break,
+                }
             }
+        });
+        Self {
+            master,
+            path,
+            output,
+            stop,
+            echo: Some(echo),
         }
     }
 
@@ -291,5 +308,13 @@ impl Terminal {
         self.master
             .write_all(&[0x03])
             .expect("the terminal takes Ctrl-C");
+    }
+
+    /// Closes the terminal as a tab would, so the session's processes get SIGHUP.
+    pub fn hangup(mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(echo) = self.echo.take() {
+            let _ = echo.join();
+        }
     }
 }

@@ -2,7 +2,7 @@ mod queue_support;
 
 use std::os::unix::process::ExitStatusExt;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use queue_support::{Terminal, TestQueue, finish, read, send, status, wait_until};
 
@@ -81,6 +81,51 @@ fn sigterm_and_sighup_restore_the_terminal_before_the_view_ends() {
         );
         assert!(!terminal.is_raw(), "the view kept raw mode");
     }
+}
+
+const HANGUP_TIMEOUT: Duration = Duration::from_secs(10);
+
+fn session_alive(pgid: libc::pid_t) -> bool {
+    // SAFETY: signal 0 only checks the process group.
+    if unsafe { libc::kill(-pgid, 0) } == 0 {
+        return true;
+    }
+    std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
+#[test]
+fn a_closed_terminal_ends_the_live_view() {
+    let queue = TestQueue::new(1);
+    let terminal = Terminal::open();
+    let mut shell = terminal.spawn(queue.command("sh").args([
+        "-c",
+        "\"$0\"; echo done",
+        env!("CARGO_BIN_EXE_hogtop"),
+    ]));
+    wait_until("the live view enters the alternate screen", || {
+        contains(&terminal.output(), b"\x1b[?1049h")
+    });
+    let pgid = shell.id() as libc::pid_t;
+    terminal.hangup();
+
+    let started = Instant::now();
+    let mut exited = false;
+    while started.elapsed() < HANGUP_TIMEOUT {
+        exited = exited
+            || shell
+                .try_wait()
+                .expect("the shell can be waited for")
+                .is_some();
+        if exited && !session_alive(pgid) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    let left = session_alive(pgid);
+    // SAFETY: the test kills the session it started.
+    unsafe { libc::kill(-pgid, libc::SIGKILL) };
+    let _ = shell.wait();
+    assert!(!left, "the view kept running after the terminal closed");
 }
 
 #[test]

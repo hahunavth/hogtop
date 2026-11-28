@@ -32,7 +32,7 @@ pub fn live() -> anyhow::Result<()> {
     let mut sampler = Sampler::new(observer.observe())?;
     sampler.observer = Some(observer);
     let mut app = live::App::new(sampler, color_allowed());
-    live::catch_termination();
+    live::restore_on_signal()?;
     let mut terminal = match ratatui::try_init() {
         Ok(terminal) => terminal,
         Err(error) => {
@@ -42,10 +42,7 @@ pub fn live() -> anyhow::Result<()> {
     };
     let outcome = live::run(&mut terminal, &mut app, &mut live::TerminalEvents);
     ratatui::restore();
-    if let Some(signal) = outcome? {
-        live::end_by(signal);
-    }
-    Ok(())
+    outcome
 }
 
 /// Prints one sample.
