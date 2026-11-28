@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use hogtop::model::{AgentKind, Label, Member, Owner, Pid, Share, UnixMillis, Workload, Worktree};
+use hogtop::model::{AgentKind, Label, Member, Pid, SessionShare, UnixMillis, Workload, Worktree};
 use hogtop::observe::{Attribution, Proc, ProcessTable, attribute, heavy_label};
 
 const AT: UnixMillis = UnixMillis(100_000);
@@ -41,17 +41,11 @@ fn pids(members: &[Member]) -> Vec<u32> {
         .collect()
 }
 
-fn session(attribution: &Attribution, agent_pid: u32) -> &Share {
+fn session(attribution: &Attribution, agent_pid: u32) -> &SessionShare {
     attribution
         .sessions
         .iter()
-        .find(|share| {
-            share
-                .owner
-                .agent
-                .as_ref()
-                .is_some_and(|agent| agent.pid == Pid(agent_pid))
-        })
+        .find(|share| share.session.pid == Pid(agent_pid))
         .unwrap_or_else(|| panic!("no session for pid {agent_pid}"))
 }
 
@@ -74,10 +68,9 @@ fn a_process_belongs_to_its_nearest_agent_ancestor() {
     let attribution = attributed();
     let claude = session(&attribution, 102);
 
-    let agent = claude.owner.agent.as_ref().unwrap();
-    assert_eq!(agent.kind, AgentKind::Claude);
-    assert_eq!(agent.started_at, UnixMillis(4_000));
-    assert_eq!(claude.owner.worktree, worktree("/home/dev/work/app-a"));
+    assert_eq!(claude.session.kind, AgentKind::Claude);
+    assert_eq!(claude.session.started_at, UnixMillis(4_000));
+    assert_eq!(claude.worktree, worktree("/home/dev/work/app-a"));
     // yes -> zsh -> claude: both below the agent, the agent itself, and the
     // bundled grep that runs as the claude executable under another name.
     assert_eq!(pids(&claude.members), vec![102, 103, 104, 105, 107]);
@@ -90,7 +83,7 @@ fn a_bundled_tool_that_runs_as_the_agent_executable_is_no_session_of_its_own() {
         attribution
             .sessions
             .iter()
-            .all(|share| share.owner.agent.as_ref().unwrap().pid != Pid(105))
+            .all(|share| share.session.pid != Pid(105))
     );
 }
 
@@ -98,7 +91,7 @@ fn a_bundled_tool_that_runs_as_the_agent_executable_is_no_session_of_its_own() {
 fn an_agent_run_by_an_interpreter_is_found_by_its_script() {
     let attribution = attributed();
     let codex = session(&attribution, 200);
-    assert_eq!(codex.owner.agent.as_ref().unwrap().kind, AgentKind::Codex);
+    assert_eq!(codex.session.kind, AgentKind::Codex);
     // The shell and pnpm above vitest, and an editor on a vitest config file.
     assert_eq!(pids(&codex.members), vec![200, 201, 202, 214]);
 }
@@ -139,13 +132,6 @@ fn a_persons_heavy_command_is_a_workload_with_no_agent() {
 fn processes_with_no_agent_ancestor_and_no_workload_are_unowned() {
     let attribution = attributed();
     let unowned = &attribution.unowned;
-    assert_eq!(
-        unowned.owner,
-        Owner {
-            agent: None,
-            worktree: None
-        }
-    );
     // launchd, the terminal app, login, two person shells, top, the children
     // of a reused pid, and a process whose parent is gone.
     assert_eq!(
@@ -158,10 +144,7 @@ fn processes_with_no_agent_ancestor_and_no_workload_are_unowned() {
 fn a_reused_pid_does_not_adopt_processes_older_than_itself() {
     let attribution = attributed();
     let new_claude = session(&attribution, 400);
-    assert_eq!(
-        new_claude.owner.agent.as_ref().unwrap().started_at,
-        UnixMillis(50_000)
-    );
+    assert_eq!(new_claude.session.started_at, UnixMillis(50_000));
     assert_eq!(pids(&new_claude.members), vec![400, 403]);
 }
 

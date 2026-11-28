@@ -71,7 +71,7 @@ Each guarantee has a test that runs in CI on macOS and Linux.
 The view and the queue share one model. Each sample of the machine builds the model again.
 
 ```
-Machine     cores (performance, efficiency), memory, swap, Docker VM limits
+Machine     cores (performance, efficiency), memory, swap
 Owner       agent session (optional) + worktree (optional)
 AgentSession  pid and start time of the nearest agent ancestor process,
               kind (claude, codex, opencode, gemini, cursor-agent, ...)
@@ -79,8 +79,10 @@ Worktree    git top-level folder of a process cwd or of a Compose working_dir
 Workload    the processes and containers of one command or one Compose project,
               with one Owner and one label (vitest, playwright, cargo, compose:<project>)
 Sample      CPU, resident memory, and process count of one Workload at one time
-Snapshot    the Machine, every Workload, one share per agent session for its
-              processes outside workloads, and one unowned share
+Snapshot    the Machine, the Docker engine (its socket and VM limits, or why
+              it was not reached), every Workload, one share per agent session
+              for its processes outside workloads, and one unowned share with
+              no owner
 Holder      pool, budget points, Owner, label, since, liveness rule
 Waiter      ticket, pool, points, Owner, place in line, since
               (the Owner decides the class: person or agent)

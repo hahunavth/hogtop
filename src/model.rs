@@ -27,8 +27,6 @@ pub struct Machine {
     pub cores: Cores,
     pub memory: Usage,
     pub swap: Usage,
-    /// Present when a Docker engine answered; its VM can have less than the host.
-    pub docker_vm: Option<DockerVm>,
 }
 
 /// Machines without a performance/efficiency split report every core as performance.
@@ -44,6 +42,7 @@ pub struct Usage {
     pub total: Bytes,
 }
 
+/// The limits of the Docker engine's VM, which can be less than the host's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DockerVm {
     pub cpus: u32,
@@ -122,16 +121,25 @@ pub struct Snapshot {
     pub docker: DockerReach,
     pub workloads: Vec<Workload>,
     /// Per agent session, its processes that are in no workload.
-    pub sessions: Vec<Share>,
+    pub sessions: Vec<SessionShare>,
     /// Processes with no agent ancestor and in no workload, and containers of no
-    /// Compose project. Its owner is empty.
-    pub unowned: Share,
+    /// Compose project.
+    pub unowned: UnownedShare,
 }
 
-/// Use outside every workload, by one owner.
+/// The processes of one agent session that are in no workload.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Share {
-    pub owner: Owner,
+pub struct SessionShare {
+    pub session: AgentSession,
+    /// The worktree of the agent's cwd.
+    pub worktree: Option<Worktree>,
+    pub members: Vec<Member>,
+    pub sample: Sample,
+}
+
+/// Use that has no owner.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct UnownedShare {
     pub members: Vec<Member>,
     pub sample: Sample,
 }
@@ -141,6 +149,7 @@ pub struct Share {
 pub enum DockerReach {
     Reached {
         socket: PathBuf,
+        vm: DockerVm,
     },
     /// The sample has no containers; the reason says which sockets were tried.
     NotReached {

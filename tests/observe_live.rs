@@ -29,14 +29,13 @@ fn prints_a_real_snapshot() {
     let machine = &snapshot.machine;
     println!("sample took {took:?}");
     println!(
-        "cores {}P+{}E, memory {}/{} MiB, swap {}/{} MiB, docker vm {:?}",
+        "cores {}P+{}E, memory {}/{} MiB, swap {}/{} MiB",
         machine.cores.performance,
         machine.cores.efficiency,
         mib(machine.memory.used.0),
         mib(machine.memory.total.0),
         mib(machine.swap.used.0),
         mib(machine.swap.total.0),
-        machine.docker_vm
     );
     println!("docker {:?}", snapshot.docker);
     println!("\nworkloads");
@@ -61,7 +60,10 @@ fn prints_a_real_snapshot() {
             share.sample.cpu_percent,
             mib(share.sample.resident.0),
             share.sample.processes,
-            owner(&share.owner)
+            owner(&Owner {
+                agent: Some(share.session.clone()),
+                worktree: share.worktree.clone(),
+            })
         );
     }
     let unowned = &snapshot.unowned.sample;

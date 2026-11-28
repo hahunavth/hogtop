@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use crate::model::{
-    AgentSession, Bytes, ComposeProject, Label, Member, Owner, Pid, Sample, Share, UnixMillis,
-    Workload, Worktree,
+    AgentSession, Bytes, ComposeProject, Label, Member, Owner, Pid, Sample, SessionShare,
+    UnixMillis, UnownedShare, Workload, Worktree,
 };
 
 use super::agents::agent_kind;
@@ -69,8 +69,8 @@ pub struct Attribution {
     /// Heaviest CPU first.
     pub workloads: Vec<Workload>,
     /// Heaviest CPU first.
-    pub sessions: Vec<Share>,
-    pub unowned: Share,
+    pub sessions: Vec<SessionShare>,
+    pub unowned: UnownedShare,
 }
 
 /// Puts each process and each container into exactly one workload, one agent
@@ -137,15 +137,13 @@ pub fn attribute(
             }
         })
         .collect();
-    let mut sessions: Vec<Share> = sessions
+    let mut sessions: Vec<SessionShare> = sessions
         .into_values()
         .map(|(session, tally)| {
             let (members, sample) = tally.finish(at);
-            Share {
-                owner: Owner {
-                    worktree: worktree_of_cwd(&table.by_pid[&session.pid]),
-                    agent: Some(session),
-                },
+            SessionShare {
+                worktree: worktree_of_cwd(&table.by_pid[&session.pid]),
+                session,
                 members,
                 sample,
             }
@@ -175,14 +173,7 @@ pub fn attribute(
     Attribution {
         workloads,
         sessions,
-        unowned: Share {
-            owner: Owner {
-                agent: None,
-                worktree: None,
-            },
-            members,
-            sample,
-        },
+        unowned: UnownedShare { members, sample },
     }
 }
 

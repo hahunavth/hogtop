@@ -2,10 +2,10 @@
 
 use sysinfo::{MemoryRefreshKind, System};
 
-use crate::model::{Bytes, Cores, DockerVm, Machine, Usage};
+use crate::model::{Bytes, Cores, Machine, Usage};
 
-/// The machine as of now. `docker_vm` comes from the engine, when it answered.
-pub fn read(system: &mut System, docker_vm: Option<DockerVm>) -> Machine {
+/// The machine as of now.
+pub fn read(system: &mut System) -> Machine {
     system.refresh_memory_specifics(MemoryRefreshKind::everything());
     Machine {
         cores: cores(),
@@ -17,7 +17,6 @@ pub fn read(system: &mut System, docker_vm: Option<DockerVm>) -> Machine {
             used: Bytes(system.used_swap()),
             total: Bytes(system.total_swap()),
         },
-        docker_vm,
     }
 }
 

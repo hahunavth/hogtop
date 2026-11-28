@@ -69,9 +69,9 @@ impl Observer {
                 .map_err(|error| format!("{error:#}"))?;
             Ok((socket, vm, containers))
         });
-        let (docker, docker_vm, containers) = match read {
-            Ok((socket, vm, containers)) => (DockerReach::Reached { socket }, Some(vm), containers),
-            Err(reason) => (DockerReach::NotReached { reason }, None, Vec::new()),
+        let (docker, containers) = match read {
+            Ok((socket, vm, containers)) => (DockerReach::Reached { socket, vm }, containers),
+            Err(reason) => (DockerReach::NotReached { reason }, Vec::new()),
         };
         let table = ProcessTable::new(process::table(&self.system));
         let mut worktrees = Worktrees::default();
@@ -82,7 +82,7 @@ impl Observer {
         } = attribute(&table, &containers, at, |folder| worktrees.of(folder));
         Snapshot {
             at,
-            machine: machine::read(&mut self.system, docker_vm),
+            machine: machine::read(&mut self.system),
             docker,
             workloads,
             sessions,
