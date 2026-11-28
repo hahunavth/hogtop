@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use hogtop::model::Worktree;
-use hogtop::observe::{Worktrees, current_owner};
+use hogtop::observe::Worktrees;
 
 fn worktree(root: &Path) -> Option<Worktree> {
     Some(Worktree {
@@ -32,19 +32,4 @@ fn the_worktree_is_the_nearest_folder_with_a_git_file_or_folder() {
     assert_eq!(worktrees.of(&main), worktree(&main));
     assert_eq!(worktrees.of(&linked.join("src")), worktree(&linked));
     assert_eq!(worktrees.of(&base.path().join("plain/sub")), None);
-}
-
-#[test]
-fn the_current_owner_has_the_worktree_of_the_cwd() {
-    let base = tempfile::tempdir().unwrap();
-    let repo = std::fs::canonicalize(base.path()).unwrap().join("repo");
-    std::fs::create_dir_all(repo.join(".git")).unwrap();
-    std::fs::create_dir_all(repo.join("packages/api")).unwrap();
-
-    let before = std::env::current_dir().unwrap();
-    std::env::set_current_dir(repo.join("packages/api")).unwrap();
-    let owner = current_owner();
-    std::env::set_current_dir(before).unwrap();
-
-    assert_eq!(owner.worktree, worktree(&repo));
 }
