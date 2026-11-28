@@ -471,6 +471,12 @@ fn frozen_engine(folder: &Path) -> (PathBuf, mpsc::Receiver<String>) {
     (socket, paths)
 }
 
+fn requests_so_far(socket: &Path, paths: &mpsc::Receiver<String>) -> Vec<String> {
+    let mut marker = std::os::unix::net::UnixStream::connect(socket).unwrap();
+    marker.write_all(b"GET /marker HTTP/1.1\r\n\r\n").unwrap();
+    paths.iter().take_while(|path| path != "/marker").collect()
+}
+
 #[test]
 fn a_frozen_engine_costs_one_read_then_the_reader_backs_off() {
     let folder = tempfile::tempdir().unwrap();
@@ -485,10 +491,7 @@ fn a_frozen_engine_costs_one_read_then_the_reader_backs_off() {
     let paused = reader.read(std::slice::from_ref(&socket)).unwrap_err();
     assert!(format!("{paused:#}").contains("next try in"), "{paused:#}");
 
-    let mut marker = std::os::unix::net::UnixStream::connect(&socket).unwrap();
-    marker.write_all(b"GET /marker HTTP/1.1\r\n\r\n").unwrap();
-    let reached: Vec<String> = paths.iter().take_while(|path| path != "/marker").collect();
-    assert_eq!(reached, ["/info"]);
+    assert_eq!(requests_so_far(&socket, &paths), ["/info"]);
 }
 
 #[test]
