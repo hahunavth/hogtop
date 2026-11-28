@@ -6,7 +6,7 @@ use hogtop::queue::Record;
 use queue_support::{TestQueue, finish, output, read, status};
 
 #[test]
-fn fifty_jobs_on_a_budget_of_two_never_overlap_more_than_two() {
+fn fifty_jobs_on_a_budget_of_two_run_two_at_a_time() {
     let queue = TestQueue::new(2);
     let jobs: Vec<_> = (0..50)
         .map(|job| {
@@ -43,7 +43,7 @@ fn fifty_jobs_on_a_budget_of_two_never_overlap_more_than_two() {
         100,
         "every job starts and ends:\n{log}"
     );
-    assert!(most <= 2, "{most} jobs ran at once:\n{log}");
+    assert_eq!(most, 2, "jobs at once at most:\n{log}");
 }
 
 #[test]
