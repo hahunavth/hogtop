@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 use std::fs::{self, DirBuilder, File, OpenOptions};
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
@@ -35,21 +35,20 @@ pub struct Snapshot {
 }
 
 impl Home {
-    /// `HOGTOP_HOME`, else a per-user folder on a local file system. Creates it
-    /// with mode 0700 and refuses a folder another user owns.
+    /// `HOGTOP_HOME`, else a per-user folder. Creates it with mode 0700, and
+    /// refuses a symbolic link and a folder another user owns.
     pub fn locate() -> anyhow::Result<Self> {
         let root = std::env::var_os("HOGTOP_HOME")
             .map(PathBuf::from)
             .unwrap_or_else(default_root);
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(root.join("live"))
-            .with_context(|| format!("cannot create {}", root.display()))?;
-        let owner = fs::metadata(&root)?.uid();
-        if owner != rustix::process::getuid().as_raw() {
-            bail!("{} belongs to another user", root.display());
+        if let Some(parent) = root.parent() {
+            DirBuilder::new()
+                .recursive(true)
+                .create(parent)
+                .with_context(|| format!("cannot create {}", parent.display()))?;
         }
+        create_own_folder(&root)?;
+        create_own_folder(&root.join("live"))?;
         Ok(Self { root })
     }
 
@@ -190,6 +189,30 @@ fn read_record(path: &Path, ticket: Ticket) -> anyhow::Result<(Record, bool)> {
         bail!("it holds the record of ticket {}", record.ticket().0);
     }
     Ok((record, locked))
+}
+
+/// Creates the folder, or checks the one already there without following a
+/// link, so a link planted at a shared path such as `/tmp/hogtop-<uid>` cannot
+/// lead the queue into another user's folder.
+fn create_own_folder(path: &Path) -> anyhow::Result<()> {
+    match DirBuilder::new().mode(0o700).create(path) {
+        Err(error) if error.kind() != ErrorKind::AlreadyExists => {
+            return Err(error).with_context(|| format!("cannot create {}", path.display()));
+        }
+        _ => {}
+    }
+    let found =
+        fs::symlink_metadata(path).with_context(|| format!("cannot read {}", path.display()))?;
+    if found.file_type().is_symlink() {
+        bail!("{} is a symbolic link", path.display());
+    }
+    if !found.is_dir() {
+        bail!("{} is not a folder", path.display());
+    }
+    if found.uid() != rustix::process::getuid().as_raw() {
+        bail!("{} belongs to another user", path.display());
+    }
+    Ok(())
 }
 
 fn default_root() -> PathBuf {

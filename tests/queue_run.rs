@@ -74,6 +74,21 @@ fn hogtop_failing_itself_exits_125() {
 }
 
 #[test]
+fn a_queue_folder_that_is_a_symbolic_link_is_refused() {
+    let queue = TestQueue::new(1);
+    // Another user's folder, planted where the queue's folder would be.
+    let elsewhere = queue.file("elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, queue.home()).unwrap();
+
+    let printed = output(&mut queue.hogtop(&["--", "true"]));
+    assert_eq!(printed.status.code(), Some(125));
+    let said = String::from_utf8_lossy(&printed.stderr);
+    assert!(said.contains("symbolic link"), "{said}");
+    assert!(!elsewhere.join("live").exists());
+}
+
+#[test]
 fn signals_to_the_wrapper_reach_the_command() {
     let queue = TestQueue::new(1);
     for (name, signal, code) in [
