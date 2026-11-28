@@ -59,6 +59,27 @@ impl Home {
         self.root.join("live").join(format!("{}.json", ticket.0))
     }
 
+    /// Whether `<ticket>:<fd>` names a slot this process holds: the
+    /// descriptor is open on the ticket's record file, the same file by device
+    /// and inode. A value left behind after the slot ended names a file that
+    /// is gone or another one.
+    pub fn holds(&self, held: &str) -> bool {
+        let Some((ticket, fd)) = held.split_once(':') else {
+            return false;
+        };
+        let (Ok(ticket), Ok(fd)) = (ticket.parse(), fd.parse()) else {
+            return false;
+        };
+        // SAFETY: fstat only writes into `open`, and fails on a closed fd.
+        let mut open: libc::stat = unsafe { std::mem::zeroed() };
+        if unsafe { libc::fstat(fd, &mut open) } != 0 {
+            return false;
+        }
+        fs::metadata(self.record_path(Ticket(ticket))).is_ok_and(|record| {
+            record.dev() == open.st_dev as u64 && record.ino() == open.st_ino as u64
+        })
+    }
+
     pub fn lock(&self) -> anyhow::Result<Locked<'_>> {
         let lock = OpenOptions::new()
             .create(true)

@@ -2,6 +2,7 @@
 
 use std::ffi::{c_int, c_void};
 use std::io::{self, ErrorKind};
+use std::os::fd::AsRawFd;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::{Child, Command, ExitCode, ExitStatus};
 use std::sync::atomic::{AtomicI32, Ordering};
@@ -16,7 +17,8 @@ use crate::model::BudgetPoints;
 use crate::observe::current_owner;
 use crate::queue::{Home, Place, Queue, Request, Share, Turn};
 
-/// Marks a process that runs inside a held slot; its value is the ticket.
+/// Marks a process that runs inside a held slot. Its value is
+/// `<ticket>:<fd>`, the descriptor of the slot's locked record file.
 const HELD: &str = "HOGTOP_HELD";
 /// Set only when the caller has not set them.
 const WORKER_VARIABLES: [&str; 3] = ["VITEST_MAX_WORKERS", "CARGO_BUILD_JOBS", "GOMAXPROCS"];
@@ -41,15 +43,19 @@ fn wrap(request: RunRequest) -> anyhow::Result<ExitCode> {
     command.args(&request.command[1..]);
     let program = request.command[0].to_string_lossy().into_owned();
 
-    if std::env::var_os(HELD).is_some() {
-        let error = command.exec();
-        return Ok(not_started(&program, &error));
+    let home = Home::locate()?;
+    if let Some(held) = std::env::var_os(HELD) {
+        if home.holds(&held.to_string_lossy()) {
+            let error = command.exec();
+            return Ok(not_started(&program, &error));
+        }
+        eprintln!("hogtop: {HELD}={held:?} names no slot this process holds; waiting in line");
     }
 
     let cores = thread::available_parallelism()
         .context("cannot count the cores")?
         .get() as u64;
-    let queue = Queue::new(Home::locate()?, budget(cores)?);
+    let queue = Queue::new(home, budget(cores)?);
     let queued = Request {
         points: request.cost,
         owner: current_owner(),
@@ -66,7 +72,10 @@ fn wrap(request: RunRequest) -> anyhow::Result<ExitCode> {
 
     let cpus = (cores * u64::from(share.points.0) / u64::from(share.budget.0)).max(1);
     command
-        .env(HELD, place.ticket.0.to_string())
+        .env(
+            HELD,
+            format!("{}:{}", place.ticket.0, place.lock.as_raw_fd()),
+        )
         .env("HOGTOP_CPUS", cpus.to_string());
     for name in WORKER_VARIABLES {
         if std::env::var_os(name).is_none() {

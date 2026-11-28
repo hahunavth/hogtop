@@ -2,7 +2,8 @@ mod queue_support;
 
 use std::process::Stdio;
 
-use queue_support::{TestQueue, finish, read, status};
+use hogtop::queue::Record;
+use queue_support::{TestQueue, finish, output, read, status};
 
 #[test]
 fn fifty_jobs_on_a_budget_of_two_never_overlap_more_than_two() {
@@ -134,4 +135,50 @@ fn a_caller_with_a_larger_budget_cannot_admit_past_the_smaller_live_one() {
 
     queue.release("a");
     assert_eq!(finish(&mut holder).code(), Some(0));
+}
+
+#[test]
+fn a_leaked_or_empty_hogtop_held_still_queues() {
+    let queue = TestQueue::new(1);
+    // A process that outlives its slot keeps the variable, as a tmux pane does.
+    let printed = output(&mut queue.hogtop(&["--", "sh", "-c", "echo $HOGTOP_HELD"]));
+    let leaked = String::from_utf8_lossy(&printed.stdout).trim().to_owned();
+
+    // Inside the only slot, a real nested call runs at once.
+    let script = r#""$0" --max-wait 0 -- touch nested.ran
+        touch inside.ready
+        while [ -f inside.ready ] && [ ! -f inside.release ]; do sleep 0.01; done"#;
+    let mut inside = queue
+        .hogtop(&["--", "sh", "-c", script, env!("CARGO_BIN_EXE_hogtop")])
+        .spawn()
+        .expect("hogtop starts");
+    queue.wait_for_file("inside.ready");
+    assert!(queue.file("nested.ran").exists(), "the nested call ran");
+
+    let held_ticket = queue
+        .records()
+        .into_iter()
+        .find_map(|record| match record {
+            Record::Holder(holder) => Some(holder.ticket.0),
+            Record::Waiter(_) => None,
+        })
+        .expect("the slot has a holder");
+    // The live ticket, with stdin open on another file of the same folder.
+    let borrowed = format!("{held_ticket}:0");
+    for held in ["", "7", "garbage", &leaked, &borrowed] {
+        let other_file = std::fs::File::open(queue.home().join("state.lock")).unwrap();
+        let printed = output(
+            queue
+                .hogtop(&["--max-wait", "0", "--", "touch", "outside.ran"])
+                .env("HOGTOP_HELD", held)
+                .stdin(other_file),
+        );
+        assert_eq!(printed.status.code(), Some(75), "HOGTOP_HELD={held:?}");
+        let warning = String::from_utf8_lossy(&printed.stderr);
+        assert!(warning.contains("HOGTOP_HELD"), "{held:?}: {warning}");
+    }
+    assert!(!queue.file("outside.ran").exists());
+
+    std::fs::write(queue.file("inside.release"), "").unwrap();
+    assert_eq!(finish(&mut inside).code(), Some(0));
 }

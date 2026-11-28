@@ -124,7 +124,7 @@ hogtop uses the second shape, with one file per record.
 - A kept record holds no one up while its caller is away. Admission skips it, and it keeps only its ticket.
 - Each record stores the budget of its caller. A pass admits against the smallest budget among the live records and the caller, so a caller with a larger `HOGTOP_BUDGET` cannot admit past a smaller one. The default can differ between callers too, because the core count follows CPU affinity and cgroups.
 - A cost above the budget takes the whole budget. Otherwise the job could never be admitted, and it would block the line forever.
-- `HOGTOP_HELD` in the environment marks a nested call. A nested call runs at once and takes nothing.
+- `HOGTOP_HELD` in the environment marks a nested call, which runs at once and takes nothing. Its value is `<ticket>:<fd>`, the descriptor of the slot's locked record file that every process of the command inherits. A nested call checks that the descriptor is open on that record file, the same device and inode. The variable can outlive its slot, as in a tmux pane started from inside one. A call whose value fails the check prints one warning line and waits in line like any other.
 - The records live in `$HOGTOP_HOME`, or by default in a per-user folder on a local file system.
 - A ticket names one holder or waiter record and its file in `live/`. A waiter record also stores its folder and its command, so a later call can match a kept place.
 - A pool is a named budget. v0.1 has one pool, `default`.
