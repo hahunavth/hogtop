@@ -33,7 +33,6 @@ sysinfo = "=0.40.1"
 [dev-dependencies]
 tempfile = "=3.27.0"
 
-# The profile that 'dist' will build with
 [profile.dist]
 inherits = "release"
 lto = "thin"
