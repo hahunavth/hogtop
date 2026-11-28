@@ -60,7 +60,11 @@ pub struct Place {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Turn {
     Admitted(Share),
-    Waiting,
+    /// `rounds` is how many full budgets of points wait ahead in the line;
+    /// at 0 the next slot that frees is this waiter's.
+    Waiting {
+        rounds: u32,
+    },
 }
 
 /// How a wait ended.
@@ -181,10 +185,10 @@ impl Queue {
     ) -> anyhow::Result<Turn> {
         let mut turn = None;
         let pass = admit(&snapshot.records, &live_set(snapshot), now, self.budget);
-        for decision in pass.decisions {
+        for decision in &pass.decisions {
             match decision {
-                Decision::Drop(ticket) => locked.remove(ticket),
-                Decision::Admit(ticket, points) if ticket == place.ticket => {
+                Decision::Drop(ticket) => locked.remove(*ticket),
+                &Decision::Admit(ticket, points) if ticket == place.ticket => {
                     let Some(waiter) = snapshot.waiter(ticket) else {
                         bail!("the queue lost ticket {}", ticket.0)
                     };
@@ -209,11 +213,20 @@ impl Queue {
                 Decision::Admit(..) => {}
             }
         }
-        match turn {
-            Some(turn) => Ok(turn),
-            None if snapshot.waiter(place.ticket).is_some() => Ok(Turn::Waiting),
-            None => bail!("the queue lost ticket {}", place.ticket.0),
+        if let Some(turn) = turn {
+            return Ok(turn);
         }
+        if snapshot.waiter(place.ticket).is_none() {
+            bail!("the queue lost ticket {}", place.ticket.0)
+        }
+        let ahead = pass
+            .waiting
+            .iter()
+            .find(|(ticket, _)| *ticket == place.ticket)
+            .map_or(0, |(_, ahead)| *ahead);
+        Ok(Turn::Waiting {
+            rounds: ahead / pass.budget.0.max(1),
+        })
     }
 }
 

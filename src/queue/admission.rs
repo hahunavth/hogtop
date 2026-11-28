@@ -21,6 +21,9 @@ pub enum Decision {
 pub struct Pass {
     pub budget: BudgetPoints,
     pub decisions: Vec<Decision>,
+    /// Each waiter left in the line, with the points of the waiters ahead of
+    /// it.
+    pub waiting: Vec<(Ticket, u32)>,
 }
 
 /// `live` holds the tickets whose process still keeps its lock. A kept waiter
@@ -60,15 +63,23 @@ pub fn admit(
     }
     line.sort_by_key(|waiter| (waiter.owner.class(), waiter.ticket));
 
+    let mut waiting = Vec::new();
+    let mut ahead = 0;
     for waiter in line {
         let points = waiter.points.min(budget);
-        if used + points.0 > budget.0 {
-            break;
+        if waiting.is_empty() && used + points.0 <= budget.0 {
+            used += points.0;
+            decisions.push(Decision::Admit(waiter.ticket, points));
+        } else {
+            waiting.push((waiter.ticket, ahead));
+            ahead += points.0;
         }
-        used += points.0;
-        decisions.push(Decision::Admit(waiter.ticket, points));
     }
-    Pass { budget, decisions }
+    Pass {
+        budget,
+        decisions,
+        waiting,
+    }
 }
 
 #[cfg(test)]
@@ -324,5 +335,20 @@ mod tests {
             let decisions = admit(&records, &live, NOW, BudgetPoints(case.budget)).decisions;
             assert_eq!(decisions, case.expected, "{}", case.name);
         }
+    }
+
+    #[test]
+    fn each_waiter_left_in_line_knows_the_points_ahead_of_it() {
+        let records = [
+            Record::Holder(holder(1, 2)),
+            Record::Waiter(waiter(2, Class::Agent, 10, 1)),
+            Record::Waiter(waiter(3, Class::Agent, 20, 3)),
+            Record::Waiter(waiter(4, Class::Agent, 30, 1)),
+        ];
+        let live = records.iter().map(Record::ticket).collect();
+        let pass = admit(&records, &live, NOW, BudgetPoints(2));
+        // A cost above the budget counts as the whole budget.
+        let expected = [(Ticket(2), 0), (Ticket(3), 1), (Ticket(4), 3)];
+        assert_eq!(pass.waiting, expected);
     }
 }

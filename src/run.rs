@@ -23,6 +23,8 @@ use crate::queue::{Home, Queue, Request, Turn, Waited};
 const HELD: &str = "HOGTOP_HELD";
 /// Set only when the caller has not set them.
 const WORKER_VARIABLES: [&str; 3] = ["VITEST_MAX_WORKERS", "CARGO_BUILD_JOBS", "GOMAXPROCS"];
+/// How often a waiter at the head of the line polls; each full budget of
+/// points ahead of it doubles the pause, up to `LAST_POLL`.
 const FIRST_POLL: Duration = Duration::from_millis(20);
 const LAST_POLL: Duration = Duration::from_millis(250);
 
@@ -125,12 +127,12 @@ fn wait(queue: &Queue, request: &Request, max_wait: Option<Duration>) -> anyhow:
     // A wait too long for the clock to reach waits forever.
     let deadline = max_wait.and_then(|wait| Instant::now().checked_add(wait));
     let (mut place, mut turn) = queue.join(request)?;
-    let mut pause = FIRST_POLL;
     loop {
-        if let Turn::Admitted(share) = turn {
-            return Ok(Waited::Admitted(place, share));
-        }
-        let mut sleep = pause;
+        let rounds = match turn {
+            Turn::Admitted(share) => return Ok(Waited::Admitted(place, share)),
+            Turn::Waiting { rounds } => rounds,
+        };
+        let mut sleep = FIRST_POLL.saturating_mul(1 << rounds.min(4)).min(LAST_POLL);
         if let Some(deadline) = deadline {
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
@@ -139,7 +141,6 @@ fn wait(queue: &Queue, request: &Request, max_wait: Option<Duration>) -> anyhow:
             sleep = sleep.min(left);
         }
         thread::sleep(sleep);
-        pause = (pause * 2).min(LAST_POLL);
         turn = queue.poll(&mut place)?;
     }
 }
