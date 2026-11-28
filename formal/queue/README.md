@@ -42,7 +42,7 @@ formal/queue/check.sh --write-sync   # record the current hashes and commit
 | --- | --- |
 | `Join` | `Queue::join` in `src/queue/mod.rs` takes `state.lock`, reads the line, writes the record and runs one pass; `Snapshot::next_ticket` in `src/queue/home.rs` gives the ticket |
 | `Poll` | `Queue::poll` in `src/queue/mod.rs` runs one pass |
-| `GiveUp` | `Queue::give_up` in `src/queue/mod.rs` runs a last pass, then writes `kept_until` |
+| `GiveUp` | `Queue::give_up` in `src/queue/mod.rs` runs a last pass, then writes `WaitState::Kept { until }` |
 | `SpawnChild` | `run` in `src/run.rs` passes the record lock to the command with `fcntl_setfd` |
 | `ChildExits`, `CommandDone` | `run` in `src/run.rs` waits for the command and drops the place |
 | `Crash` | the kernel drops every lock of the call, and `read_record` in `src/queue/home.rs` finds the record unlocked |

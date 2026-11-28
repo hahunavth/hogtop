@@ -47,7 +47,7 @@ The script needs a `java` that runs, as `java -version` shows. Without one, it r
 
 ## Reading a result
 
-Read every TLC result with the pstack `/statechart` skill. It gives the shortest path to each state that breaks a rule, which is the path to replay.
+Read every TLC result in the log of its config. TLC prints the shortest path it found to the state that breaks a rule, which is the path to replay.
 
 ## A real bug or a modeling error
 
