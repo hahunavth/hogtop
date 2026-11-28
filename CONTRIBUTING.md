@@ -45,6 +45,25 @@ release-please keeps a release PR open against `main`. The PR bumps the version 
 
 release-please opens the PR with `GITHUB_TOKEN`, so the PR does not start CI. Run the checks locally before you merge it.
 
+### One-time setup
+
+Do this once, in this order.
+
+1. In the repository settings, under Actions, allow GitHub Actions to create and approve pull requests. release-please opens its PR with `GITHUB_TOKEN`, and without this setting the token cannot create the PR.
+2. Under Security, turn on private vulnerability reporting. SECURITY.md and the issue template send reports there.
+3. Create the tap repository `hahunavth/homebrew-tap`. Make it public and start it with a README. `dist` writes the formula to `Formula/` and manages the rest of the repository.
+4. Create the environment `release` under Settings, then Environments. Add one deployment tag rule, `v*`, and allow no branches. Without the rule, any ref can use the environment and its secrets.
+5. Add three secrets to the `release` environment.
+   - `CARGO_REGISTRY_TOKEN`: a crates.io API token with scope `publish-new` for the crate `hogtop`.
+   - `NPM_TOKEN`: an npm granular access token with "Read and write" access and "Bypass 2FA" turned on. Without bypass, npm refuses the publish when the account requires 2FA for writes. The package does not exist before the first publish, so select all packages, then narrow the token to `hogtop` after that release.
+   - `HOMEBREW_TAP_TOKEN`: a fine-grained GitHub token with Contents read and write, on `hahunavth/homebrew-tap` only.
+
+### Tag a release
+
+The tag starts `.github/workflows/release.yml`. That workflow builds archives for macOS on arm64 and x86_64 and for Linux on x86_64 and arm64, plus the shell installer, the npm package, and the Homebrew formula. It creates the GitHub Release with attestations, then publishes to crates.io, npm, and the tap.
+
+The first version is `0.1.0`. `.release-please-manifest.json` records `0.0.0` as the last release, and `release-please-config.json` sets `initial-version` to `0.1.0`.
+
 To release:
 
 1. Merge the release PR.
@@ -55,24 +74,25 @@ To release:
    git push origin v0.1.0
    ```
 
-The tag starts `.github/workflows/release.yml`. That workflow builds archives for macOS on arm64 and x86_64 and for Linux on x86_64 and arm64, plus the shell installer, the npm package, and the Homebrew formula. It creates the GitHub Release with attestations, then publishes to crates.io, npm, and the tap.
+3. Relabel the merged release PR so release-please records the release:
 
-The first version is `0.1.0`. `.release-please-manifest.json` records `0.0.0` as the last release, and `release-please-config.json` sets `initial-version` to `0.1.0`.
+   ```sh
+   gh pr edit <number> --remove-label "autorelease: pending" --add-label "autorelease: tagged"
+   ```
 
-### One-time setup
+   The workflow creates the GitHub Release from the tag, so release-please never changes the label itself. While a merged release PR keeps `autorelease: pending`, release-please refuses to open the next release PR.
 
-Do this once, in this order.
+### When a publish job fails
 
-1. Create the tap repository `hahunavth/homebrew-tap`. Make it public and start it with a README. `dist` writes the formula to `Formula/` and manages the rest of the repository.
-2. Create the environment `release` in the hogtop repository, under Settings, then Environments. Add one deployment tag rule, `v*`, and allow no branches.
-3. Add three secrets to the `release` environment:
-   - `CARGO_REGISTRY_TOKEN`: a crates.io API token with scope `publish-new` for the crate `hogtop`.
-   - `NPM_TOKEN`: an npm granular access token with read and write access. The package does not exist before the first publish, so select all packages, then narrow the token to `hogtop` after that release.
-   - `HOMEBREW_TAP_TOKEN`: a fine-grained GitHub token with Contents read and write, on `hahunavth/homebrew-tap` only.
-4. Publish `v0.1.0` with the tokens in place. The first publish of a crate or a package needs a token, because trusted publishing is configured on a package that already exists.
-5. After the first release, move both registries to trusted publishing, then delete the registry tokens. On crates.io, add a trusted publisher to the crate: repository `hahunavth/hogtop`, workflow `release.yml`, environment `release`. On npm, add a GitHub Actions trusted publisher to the package with the same three values. Delete `CARGO_REGISTRY_TOKEN` and `NPM_TOKEN` from the environment.
+crates.io, npm, and the tap publish in parallel after `host`. The `host` job creates the GitHub Release. A crate version and an npm version can each be published only once. The GitHub Release can only be created once.
 
-The publish workflows use the token when its secret is set and use OIDC when it is not, so they keep working after step 5.
+Use "Re-run failed jobs". The rerun keeps the plan from the original run. It runs the failed job and `announce` again. It reads the secrets again. Fix the token and rerun the failed jobs.
+
+Do not use "Re-run all jobs" to recover from a workflow bug. A rerun uses the workflow file from the tagged commit, so the bug stays. A workflow fix needs a new tag and a new version. Check the workflow on a branch before you tag.
+
+### After the first release
+
+Move both registries to trusted publishing, then delete the registry tokens. On crates.io, add a trusted publisher to the crate with repository `hahunavth/hogtop`, workflow `release.yml`, and environment `release`. On npm, add a GitHub Actions trusted publisher to the package with the same three values. Delete `CARGO_REGISTRY_TOKEN` and `NPM_TOKEN` from the environment. The publish workflows use the token when its secret is set and OIDC when it is not, so they keep working after this step.
 
 ### When the setup is incomplete
 
