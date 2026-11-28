@@ -84,8 +84,8 @@ Snapshot    the Machine, the Docker engine (its socket and VM limits, or why
               it was not reached), every Workload, one share per agent session
               for its processes outside workloads, and one unowned share with
               no owner
-Holder      ticket, pool, budget points, the caller's budget, Owner, label, since,
-              liveness rule
+Holder      ticket, pool, budget points, the caller's budget, pid of the wrapper,
+              Owner, label, since, liveness rule
 Waiter      ticket, pool, points, the caller's budget, Owner, place in line, since
               (the Owner decides the class: person or agent)
 ```

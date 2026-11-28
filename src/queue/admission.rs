@@ -104,6 +104,7 @@ mod tests {
             pool: Pool("default".into()),
             points: BudgetPoints(points),
             budget: LARGE,
+            pid: Pid(9),
             owner: owner(Class::Agent),
             label: Label::Command("cargo".into()),
             since: UnixMillis(0),

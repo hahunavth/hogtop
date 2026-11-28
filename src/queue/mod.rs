@@ -16,7 +16,7 @@ use anyhow::bail;
 use serde::{Deserialize, Serialize};
 
 use crate::model::{
-    BudgetPoints, Holder, Label, Liveness, Owner, Pool, Ticket, UnixMillis, WaitState, Waiter,
+    BudgetPoints, Holder, Label, Liveness, Owner, Pid, Pool, Ticket, UnixMillis, WaitState, Waiter,
 };
 
 pub use admission::{Decision, Pass, admit};
@@ -184,6 +184,7 @@ impl Queue {
                         pool: waiter.pool.clone(),
                         points,
                         budget: waiter.budget,
+                        pid: Pid(std::process::id()),
                         owner: waiter.owner.clone(),
                         label: label(&waiter.command),
                         since: now,

@@ -221,6 +221,9 @@ pub struct Holder {
     /// The budget of the caller. The queue admits against the smallest
     /// budget among the live records.
     pub budget: BudgetPoints,
+    /// The hogtop process that waited for the slot. The view joins the
+    /// command's processes to the holder through it.
+    pub pid: Pid,
     pub owner: Owner,
     pub label: Label,
     pub since: UnixMillis,

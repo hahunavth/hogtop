@@ -2,6 +2,9 @@ mod queue_support;
 
 use std::process::Output;
 
+use hogtop::model::Pid;
+use hogtop::queue::Record;
+
 use queue_support::{TestQueue, finish, output, read, status};
 
 fn stdout(output: &Output) -> String {
@@ -156,4 +159,22 @@ fn a_damaged_record_file_costs_only_that_record() {
         assert!(warnings.contains(name), "no warning for {name}: {warnings}");
         assert!(!live.join(name).exists(), "{name} is still there");
     }
+}
+
+#[test]
+fn a_holder_record_names_the_wrapper_process() {
+    let queue = TestQueue::new(1);
+    let mut wrapper = queue.blocker("a").spawn().expect("hogtop starts");
+    queue.wait_for_file("a.started");
+    let pids: Vec<_> = queue
+        .records()
+        .into_iter()
+        .filter_map(|record| match record {
+            Record::Holder(holder) => Some(holder.pid),
+            Record::Waiter(_) => None,
+        })
+        .collect();
+    assert_eq!(pids, [Pid(wrapper.id())]);
+    queue.release("a");
+    assert_eq!(finish(&mut wrapper).code(), Some(0));
 }
