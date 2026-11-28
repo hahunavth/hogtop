@@ -1,0 +1,52 @@
+name: Bug report
+description: Report behaviour that is wrong.
+title: "bug: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Say what you expected and what happened instead. Paste no secrets and no private paths.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: Include the error text if there is one.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Run ...
+        2. ...
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: hogtop version
+      description: The output of `hogtop --version`.
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - macOS on Apple silicon
+        - macOS on Intel
+        - Linux on x86_64
+        - Linux on arm64
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Anything else
+      description: Logs, `hogtop --once --json` output, or the Docker engine you use.
+    validations:
+      required: false

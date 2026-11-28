@@ -1,0 +1,30 @@
+name: Feature request
+description: Propose a change to hogtop.
+title: "feat: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        DESIGN.md lists what v0.1 covers and what waits for a later version. Read it before you write.
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What are you trying to do, and what stops you?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you propose
+      description: How it would work for a user.
+    validations:
+      required: false
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you tried
+      description: Other tools or workarounds, and why they do not fit.
+    validations:
+      required: false

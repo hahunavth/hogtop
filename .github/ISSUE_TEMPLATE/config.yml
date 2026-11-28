@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a vulnerability
+    url: https://github.com/hahunavth/hogtop/security/advisories/new
+    about: Report a vulnerability in private. Do not open an issue.
+  - name: Read the design
+    url: https://github.com/hahunavth/hogtop/blob/main/DESIGN.md
+    about: What hogtop does, and what v0.1 leaves out.
