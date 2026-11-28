@@ -203,7 +203,7 @@ v0.2 is the first release published to package registries, so the first publishe
 
 - **Rust.** The queue relies on `flock`, which frees a lock when the holder dies, and Node has no `flock`. Rust also gives one binary for each platform.
 - **Processes** come from the `sysinfo` crate, which reads the cwd of each process on macOS and Linux.
-- **Containers** come from the Docker Engine API over its socket. The docker CLI is not required.
+- **Containers** come from the Docker Engine API over its socket. The docker CLI is not required to run hogtop. The live Compose test needs the docker CLI with the `compose` plugin.
 - **The view** uses `ratatui`.
 - **Releases** use `cargo-dist` for Homebrew, the shell and PowerShell installers, and an npm package, so `npx hogtop` works. release-please writes the changelog.
 - **License.** Apache-2.0.
@@ -212,5 +212,5 @@ v0.2 is the first release published to package registries, so the first publishe
 
 - `tests/queue_race.rs` starts 50 jobs on 2 slots and checks that the overlap never exceeds 2. It also kills a holder with `kill -9` and checks that a nested call runs at once.
 - Owner resolution has tests on recorded process trees and container lists. They run without Docker.
-- `tests/observe_docker_live.rs` starts a two-container Compose project on a real engine and checks that the project is one workload under the fixture's worktree. On Linux it also checks that the containers' processes count there and not as unowned. It runs in CI on `ubuntu-latest` and skips unless `HOGTOP_DOCKER_TESTS=1`.
+- `tests/observe_docker_live.rs` starts a two-container Compose project on a real engine and checks that the project is one workload under the fixture's worktree. On Linux it also checks that no container process lands in a workload, a session, or the unowned share. It is ignored by default, so a machine without Docker stays green, and runs with `--ignored`. CI runs it on `ubuntu-latest`.
 - `bench/` replays the measurement above with three agent sessions that start test suites together. It records wall time and peak load with and without hogtop. The README shows these numbers.

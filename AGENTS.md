@@ -24,4 +24,4 @@ CI (`.github/workflows/ci.yml`) runs the last three on macOS and Linux.
 ## Tests
 
 - A test asserts behaviour a user can observe: output, exit code, files, which commands overlap. It never asserts a duration, because durations change with the machine's load.
-- Tests run without Docker. Owner resolution is tested on recorded process trees and container lists.
+- Tests run without Docker, except the ignored tests, which may use a real engine and run with `--ignored`. Owner resolution is tested on recorded process trees and container lists.

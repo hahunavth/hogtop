@@ -4,4 +4,4 @@ services:
     command: ["sleep", "3600"]
   busy:
     image: alpine:3.21
-    command: ["sh", "-c", "yes > /dev/null"]
+    command: ["sh", "-c", "timeout 300 yes > /dev/null"]
