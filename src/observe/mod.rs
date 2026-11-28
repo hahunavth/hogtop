@@ -6,6 +6,7 @@ mod docker;
 mod heavy;
 pub mod http;
 mod process;
+mod shims;
 mod worktree;
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -21,6 +22,7 @@ pub use docker::{
 };
 pub use heavy::{HEAVY, HeavyRow, Matches, heavy_label};
 pub use process::Proc;
+pub use shims::{SHIMS, ShimRow, shim_container};
 pub use worktree::Worktrees;
 
 use crate::machine;

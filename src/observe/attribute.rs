@@ -1,7 +1,7 @@
 //! Owner resolution and workload grouping: a pure function from one process
 //! table and one container list to workloads, session shares and the unowned share.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::model::{
@@ -13,6 +13,7 @@ use super::agents::agent_kind;
 use super::docker::Container;
 use super::heavy::heavy_label;
 use super::process::Proc;
+use super::shims::shim_container;
 
 /// The processes of one sample, by pid.
 pub struct ProcessTable {
@@ -55,6 +56,15 @@ impl ProcessTable {
         })
     }
 
+    /// Whether the process runs inside one of these containers: a runtime
+    /// shim of one of them is among its ancestors.
+    fn in_container(&self, process: &Proc, containers: &HashSet<&str>) -> bool {
+        self.lineage(process)
+            .skip(1)
+            .filter_map(shim_container)
+            .any(|id| containers.contains(id))
+    }
+
     /// The topmost heavy command at or above the process and below its agent.
     /// An agent is never part of a workload.
     fn workload_root<'a>(&'a self, process: &'a Proc) -> Option<(&'a Proc, &'static str)> {
@@ -74,7 +84,8 @@ pub struct Attribution {
 }
 
 /// Puts each process and each container into exactly one workload, one agent
-/// session's share, or the unowned share.
+/// session's share, or the unowned share. A process inside a listed container
+/// is left to that container, whose stats count it.
 pub fn attribute(
     table: &ProcessTable,
     containers: &[Container],
@@ -86,8 +97,15 @@ pub fn attribute(
     let mut projects: BTreeMap<&ComposeProject, (Option<&PathBuf>, UnixMillis, Tally)> =
         BTreeMap::new();
     let mut unowned = Tally::default();
+    let listed: HashSet<&str> = containers
+        .iter()
+        .map(|container| container.id.0.as_str())
+        .collect();
 
     for process in table.by_pid.values() {
+        if table.in_container(process, &listed) {
+            continue;
+        }
         if let Some((root, label)) = table.workload_root(process) {
             commands
                 .entry(root.pid)

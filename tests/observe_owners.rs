@@ -3,8 +3,11 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use hogtop::model::{AgentKind, Label, Member, Pid, SessionShare, UnixMillis, Workload, Worktree};
-use hogtop::observe::{Attribution, Proc, ProcessTable, attribute, heavy_label};
+use hogtop::model::{
+    AgentKind, Bytes, ComposeProject, ContainerId, Label, Member, Pid, SessionShare, UnixMillis,
+    Workload, Worktree,
+};
+use hogtop::observe::{Attribution, Container, Proc, ProcessTable, attribute, heavy_label};
 
 const AT: UnixMillis = UnixMillis(100_000);
 
@@ -285,4 +288,153 @@ fn heavy_commands_match_on_executable_and_arguments() {
     for (argv, label) in cases {
         assert_eq!(heavy_label(&proc(argv)), *label, "{argv:?}");
     }
+}
+
+/// A process of a recorded Linux machine, 10% of a core and 10 MiB each.
+fn linux(pid: u32, parent: u32, argv: &[&str]) -> Proc {
+    Proc {
+        pid: Pid(pid),
+        parent: Some(Pid(parent)),
+        name: argv[0]
+            .rsplit('/')
+            .next()
+            .unwrap()
+            .chars()
+            .take(15)
+            .collect(),
+        argv: argv.iter().map(|arg| (*arg).to_owned()).collect(),
+        cwd: Some(PathBuf::from("/home/dev/work/app-a")),
+        started_at: UnixMillis(u64::from(pid)),
+        cpu_percent: 10.0,
+        resident: Bytes(10 << 20),
+    }
+}
+
+fn container(letter: char, project: Option<&str>, cpu_percent: f32) -> Container {
+    Container {
+        id: ContainerId(letter.to_string().repeat(64)),
+        project: project.map(|name| ComposeProject(name.to_owned())),
+        working_dir: Some(PathBuf::from("/home/dev/work/app-a/infra")),
+        started_at: UnixMillis(0),
+        cpu_percent,
+        resident: Bytes(100 << 20),
+        processes: 2,
+    }
+}
+
+#[test]
+fn a_process_inside_a_container_is_counted_once_by_the_container() {
+    let [a, b, c, e] = ['a', 'b', 'c', 'e'].map(|letter| letter.to_string().repeat(64));
+    let shim = |pid, id: &str| {
+        linux(
+            pid,
+            10,
+            &[
+                "/usr/bin/containerd-shim-runc-v2",
+                "-namespace",
+                "moby",
+                "-id",
+                id,
+                "-address",
+                "/run/containerd/containerd.sock",
+            ],
+        )
+    };
+    // Native Docker on Linux: each container's processes run on the host
+    // below its runtime shim. A Podman container that this engine does not
+    // list stays with the processes.
+    let processes = vec![
+        linux(2, 1, &["/sbin/init"]),
+        linux(10, 2, &["/usr/bin/containerd"]),
+        shim(20, &a),
+        linux(21, 20, &["postgres"]),
+        linux(22, 21, &["postgres: checkpointer"]),
+        shim(30, &b),
+        linux(31, 30, &["redis-server", "*:6379"]),
+        shim(40, &c),
+        linux(
+            41,
+            40,
+            &["node", "/app/node_modules/vitest/vitest.mjs", "run"],
+        ),
+        linux(
+            42,
+            41,
+            &["node", "/app/node_modules/vitest/dist/workers/forks.js"],
+        ),
+        linux(50, 2, &["/usr/bin/conmon", "--api-version", "1", "-c", &e]),
+        linux(51, 50, &["sleep", "infinity"]),
+        linux(60, 2, &["sshd"]),
+        linux(61, 60, &["-bash"]),
+        linux(62, 61, &["claude"]),
+        linux(63, 62, &["docker", "compose", "up", "-d"]),
+    ];
+    let containers = [
+        container('a', Some("demo"), 5.0),
+        container('b', Some("demo"), 1.0),
+        container('c', None, 180.0),
+    ];
+    let attribution = attribute(
+        &ProcessTable::new(processes.clone()),
+        &containers,
+        AT,
+        worktree_of,
+    );
+
+    let groups: Vec<&[Member]> = attribution
+        .workloads
+        .iter()
+        .map(|workload| workload.members.as_slice())
+        .chain(
+            attribution
+                .sessions
+                .iter()
+                .map(|share| share.members.as_slice()),
+        )
+        .chain([attribution.unowned.members.as_slice()])
+        .collect();
+    let mut members: Vec<&Member> = groups.iter().flat_map(|group| group.iter()).collect();
+    members.sort();
+    let inside = [21, 22, 31, 41, 42];
+    let mut expected: Vec<Member> = processes
+        .iter()
+        .filter(|process| !inside.contains(&process.pid.0))
+        .map(|process| Member::Process(process.pid))
+        .chain(
+            containers
+                .iter()
+                .map(|container| Member::Container(container.id.clone())),
+        )
+        .collect();
+    expected.sort();
+    assert_eq!(members, expected.iter().collect::<Vec<_>>());
+
+    // The vitest run inside container c is that container's use, not a workload.
+    let labels: Vec<Label> = attribution
+        .workloads
+        .iter()
+        .map(|workload| workload.label.clone())
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            Label::Command("docker compose".into()),
+            Label::Compose(ComposeProject("demo".into())),
+        ]
+    );
+
+    let cpu: f32 = attribution
+        .workloads
+        .iter()
+        .map(|workload| workload.sample.cpu_percent)
+        .chain(
+            attribution
+                .sessions
+                .iter()
+                .map(|share| share.sample.cpu_percent),
+        )
+        .chain([attribution.unowned.sample.cpu_percent])
+        .sum();
+    let host = 10.0 * (processes.len() - inside.len()) as f32;
+    assert_eq!(cpu, host + 5.0 + 1.0 + 180.0);
 }
