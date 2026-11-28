@@ -1,18 +1,37 @@
 # bench
 
-This folder replays the problem in DESIGN.md. Three agent sessions start a test suite at the same moment. The bench runs that once without hogtop and once with every suite behind `hogtop --`, then compares what each mode cost the machine.
+This folder measures what three agent sessions that start test suites together cost a machine, with and without hogtop. It answers one question: when three suites start together, what does each mode do to time, memory, and swap?
+
+## What a round runs
+
+A round runs the sessions twice. One run is plain, and one puts every suite behind `hogtop --cost 1 --max-wait 600 --`. Rounds alternate the order (plain then hogtop, then hogtop then plain), so a drift on the machine does not favour one mode.
+
+Plain mode starts each suite with no hogtop wrapper. The suite uses `HOGTOP_CPUS` when it is set, and the core count minus one otherwise, which is what Vitest 4 does by default.
+
+With hogtop, each session takes one budget point. The default budget is a quarter of the cores, at least one point (`src/run.rs`). Each session's worker count is the core count times its share of the budget. The core count therefore decides whether the sessions wait:
+
+- With 12 or more cores the budget is 3 points or more, so all three sessions run at once and none waits.
+- With 8 to 11 cores the budget is 2 points, so two sessions run at once and the third waits.
+- With fewer than 8 cores the budget is 1 point, so the sessions run one at a time, each with as many workers as the core count.
 
 ## What it measures
 
-- **Session wall time.** How long each suite ran, from the start of the run to that session's exit. With hogtop, the wait in the queue counts too.
-- **Total wall time.** From the start of the first session until the last session exits.
-- **Workers per suite.** The worker count each suite used. A suite takes `HOGTOP_CPUS` when hogtop sets it, and cores minus one otherwise.
-- **Peak 1-minute load, peak memory, peak swap.** The highest value the bench sampled every 200 ms. Memory and swap are system-wide, and they include what the machine used before the run.
-- **The machine.** Cores, total memory, and the operating system. The bench also records the 1-minute load before the run.
+- **Session wall time.** The time from the start of the run until that session exits, in finish order: first, second, and last. With hogtop, the queue wait counts toward the session that waited.
+- **Total wall time.** The time from the start of the first session until the last session exits.
+- **Workers per suite.** The worker count each suite used, from the line the suite prints.
+- **Peak suite workers.** The most suite workers that ran at once, from the start and end time that each worker reports. The bench counts only its own workers, so other work on the machine does not raise this number.
+- **Peak memory rise and peak swap rise.** The highest sample during a run minus the value just before the run began. Both are system-wide and sampled every 200 ms. A machine that already uses memory or swap does not inflate the result.
+- **The machine.** Cores, total memory, operating system, and the 1-minute load before each run.
 
-The suite is synthetic. `bench/suite` is a small Rust crate: each worker does a share of a fixed amount of CPU work and allocates a block of memory that it touches. The total work in a suite is fixed, so fewer workers means each worker does more. This stands in for Vitest and other runners, which start one worker per core minus one and hold a heap in each worker.
+## The suite
 
-Both modes run on the same machine in the same round. Rounds alternate the order (A B, then B A), so a drift on the machine does not favour one mode. Each cell in the table is the median across rounds, and the brackets show the minimum and maximum.
+`bench/suite` is a small Rust crate. Each worker fills its block with random data and reads the whole block again during the work, so compression and the inactive list cannot hide the memory. The total CPU work in a suite is fixed, so fewer workers means each worker does more. This stands in for Vitest and other runners, which hold a heap in each worker.
+
+`--memory-fraction` sizes each worker's block from total physical memory. The default of 1.25 sizes each block so that plain mode's three suites total 125% of physical memory. Plain mode therefore runs past memory and into swap, as in the measurement in DESIGN.md. Hogtop mode runs fewer workers at once, so its total stays below physical memory. `--smoke` uses 0.1, which keeps every mode under a quarter of physical memory.
+
+## What the numbers show
+
+For CPU-only work, plain mode has the shortest total wall time, because nothing waits. The queue can make the total longer. It lowers peak memory and swap, and it keeps each session's time predictable: a session either runs at once with a fixed worker count or waits for a slot. Whether it waits depends on the core count, as above. The table reports the numbers; it does not pick a winner.
 
 ## Run it
 
@@ -20,17 +39,17 @@ Both modes run on the same machine in the same round. Rounds alternate the order
 python3 bench/run.py
 ```
 
+If `mise exec` reports that `.mise.toml` is not trusted, run `mise trust .mise.toml` once in the repository first.
+
 The runner does five things:
 
 1. It builds hogtop and the suite in release mode, through `mise` when that is installed.
-2. It creates a temporary `HOGTOP_HOME`, so the bench queue never meets the queue on your machine.
-3. It runs four rounds of two runs. A run starts three sessions at once: without hogtop, or behind `hogtop --cost 1 --max-wait 600 --`.
-4. It prints a Markdown table.
-5. It writes the raw samples to `bench/results/bench-<UTC time>.json`. Git ignores that folder.
+2. It reads the core count from the suite's `--cpus`, the same source hogtop uses.
+3. It creates a temporary `HOGTOP_HOME`, so the bench queue never meets the queue on your machine.
+4. It runs four rounds of two runs. The runner waits between runs until the 1-minute load falls near its starting value, for at most 120 s.
+5. It prints a Markdown table and writes the raw samples to `bench/results/bench-<UTC time>.json`. Git ignores that folder.
 
-Each session gets a clean environment. The runner drops `HOGTOP_*` and the worker variables, so a queue that wraps the bench cannot make the inner calls skip the line. Both modes start from the same worker count.
-
-The bench queue uses its default budget of a quarter of the cores. On a 10-core machine that is 2 points, so three sessions that take 1 point each run two at a time, and the third waits.
+Each session gets a clean environment. The runner drops `HOGTOP_*` and the worker variables, so a queue that wraps the bench cannot make the inner calls skip the line. Both modes run the same command in the same environment; the worker count differs because plain mode uses the core count minus one and hogtop sets `HOGTOP_CPUS`.
 
 For a tiny run of one round, use `--smoke`:
 
@@ -38,17 +57,15 @@ For a tiny run of one round, use `--smoke`:
 python3 bench/run.py --smoke
 ```
 
-The smoke run checks that the plumbing works. It measures nothing, because the suites are too short to move the 1-minute load and the machine may be busy.
+The smoke run checks that the plumbing works. It measures nothing, because the suites are too short and too small to press the machine.
 
-`--rounds`, `--work`, and `--memory-mb` override the defaults. `--work` is the total CPU work in a suite. `--memory-mb` is the block that each suite worker allocates.
+`--rounds`, `--work`, `--memory-mb`, and `--memory-fraction` override the defaults. `--work` is the total CPU work in a suite. `--memory-mb` is the block that each suite worker allocates, and it wins over `--memory-fraction`. `--memory-fraction` sizes that block from total physical memory.
 
 ## A quiet machine
 
 A result means something only when the bench is the heaviest work on the machine.
 
-- The 1-minute load must be below half the cores before the run. The bench prints a warning when it is not, and the result then measures other work as well as the bench.
 - Stop other heavy work for the duration: builds, test runs, other agents, and Docker Compose stacks. A bench that runs beside them is a smoke test.
+- The bench waits between runs until the 1-minute load falls near its starting value, for at most 120 s. It prints one warning when the machine stays busy; the result then includes other work.
 - Run one bench at a time. Two benches queue against each other and measure the queue.
 - On a laptop, keep the power connected. Battery mode can lower the clock while a round runs.
-
-The peak memory and peak swap values are system-wide. A machine that already swaps a lot shows swap in both modes, and the difference between the modes is the part that matters.
