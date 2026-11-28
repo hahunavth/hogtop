@@ -212,4 +212,5 @@ v0.2 is the first release published to package registries, so the first publishe
 
 - `tests/queue_race.rs` starts 50 jobs on 2 slots and checks that the overlap never exceeds 2. It also kills a holder with `kill -9` and checks that a nested call runs at once.
 - Owner resolution has tests on recorded process trees and container lists. They run without Docker.
+- `tests/observe_docker_live.rs` starts a two-container Compose project on a real engine and checks that the project is one workload under the fixture's worktree. On Linux it also checks that the containers' processes count there and not as unowned. It runs in CI on `ubuntu-latest` and skips unless `HOGTOP_DOCKER_TESTS=1`.
 - `bench/` replays the measurement above with three agent sessions that start test suites together. It records wall time and peak load with and without hogtop. The README shows these numbers.

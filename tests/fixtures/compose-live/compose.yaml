@@ -1,0 +1,7 @@
+services:
+  idle:
+    image: alpine:3.21
+    command: ["sleep", "3600"]
+  busy:
+    image: alpine:3.21
+    command: ["sh", "-c", "yes > /dev/null"]
