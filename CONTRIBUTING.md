@@ -4,7 +4,7 @@ hogtop is a Rust CLI that shows which coding agent uses the machine, and makes h
 
 ## Build and test
 
-The Rust toolchain is pinned in `.mise.toml`. Run cargo through mise so the pinned version is used:
+The Rust toolchain is pinned in `.mise.toml` and `rust-toolchain.toml`. Run cargo through mise so the pinned version is used:
 
 ```sh
 mise exec -- cargo build

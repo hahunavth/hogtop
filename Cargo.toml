@@ -2,7 +2,7 @@
 name = "hogtop"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.100.1"
+rust-version = "1.100"
 description = "Shows which coding agent is using your machine, and makes their heavy commands take turns."
 license = "Apache-2.0"
 readme = "README.md"

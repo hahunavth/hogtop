@@ -3,7 +3,7 @@
 A Rust CLI that shows which coding agent, worktree and Docker Compose stack uses the machine, and makes heavy commands take turns.
 
 - DESIGN.md is the spec. Change it in the same commit as a behaviour change.
-- The Rust toolchain is pinned in `.mise.toml`. Run cargo through mise.
+- The Rust toolchain is pinned in `.mise.toml` and `rust-toolchain.toml`. Run cargo through mise.
 
 ## Commands
 
