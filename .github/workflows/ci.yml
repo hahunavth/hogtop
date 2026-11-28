@@ -24,6 +24,8 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
+      - run: cargo publish --dry-run --locked
+        if: matrix.os == 'ubuntu-latest'
 
   docker-linux:
     runs-on: ubuntu-latest
