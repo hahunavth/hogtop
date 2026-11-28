@@ -37,13 +37,6 @@ const EXIT_NOT_FOUND: u8 = 127;
 
 /// Waits for room, runs the command, and returns its exit code.
 pub fn run(request: RunRequest) -> anyhow::Result<ExitCode> {
-    Ok(wrap(request).unwrap_or_else(|error| {
-        eprintln!("hogtop: {error:#}");
-        ExitCode::from(EXIT_HOGTOP_FAILED)
-    }))
-}
-
-fn wrap(request: RunRequest) -> anyhow::Result<ExitCode> {
     let mut command = Command::new(&request.command[0]);
     command.args(&request.command[1..]);
     let program = request.command[0].to_string_lossy().into_owned();
