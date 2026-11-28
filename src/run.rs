@@ -143,10 +143,10 @@ static CHILD: AtomicI32 = AtomicI32::new(0);
 /// ignored signal would be inherited.
 fn spawn_forwarding_signals(command: &mut Command) -> io::Result<Child> {
     let forwarded = signal_set(&FORWARDED);
-    // SAFETY: both sets are initialized, and sigprocmask only reads and writes them.
+    // SAFETY: both sets are initialized, and pthread_sigmask only reads and writes them.
     let mut previous: libc::sigset_t = unsafe { mem::zeroed() };
     unsafe { libc::pthread_sigmask(libc::SIG_BLOCK, &forwarded, &mut previous) };
-    // SAFETY: sigprocmask is async-signal-safe.
+    // SAFETY: pthread_sigmask is async-signal-safe.
     unsafe {
         command.pre_exec(move || {
             libc::pthread_sigmask(libc::SIG_SETMASK, &previous, ptr::null_mut());
