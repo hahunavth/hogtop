@@ -97,13 +97,14 @@ fn decode_chunked(mut rest: &[u8]) -> anyhow::Result<Vec<u8>> {
         if size == 0 {
             return Ok(body);
         }
-        ensure!(rest.len() >= size + 2, "chunk ends early");
+        let end = size.checked_add(2).context("chunk size overflows")?;
+        ensure!(rest.len() >= end, "chunk ends early");
         body.extend_from_slice(&rest[..size]);
         ensure!(
-            &rest[size..size + 2] == b"\r\n",
+            &rest[size..end] == b"\r\n",
             "chunk has no CRLF after its data"
         );
-        rest = &rest[size + 2..];
+        rest = &rest[end..];
     }
 }
 

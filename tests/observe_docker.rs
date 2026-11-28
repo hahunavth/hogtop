@@ -45,6 +45,13 @@ fn a_truncated_chunked_response_is_an_error() {
 }
 
 #[test]
+fn a_chunk_size_that_overflows_is_an_error_not_a_panic() {
+    let raw =
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nffffffffffffffff\r\nab\r\n0\r\n\r\n";
+    assert!(parse_response(raw).is_err());
+}
+
+#[test]
 fn containers_carry_their_compose_project_and_working_dir() {
     let containers = parse_containers(CONTAINERS_JSON).unwrap();
     assert_eq!(containers.len(), 4);
