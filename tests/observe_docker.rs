@@ -39,6 +39,12 @@ fn a_content_length_response_ends_at_its_length() {
 }
 
 #[test]
+fn a_content_length_body_that_ends_early_is_an_error() {
+    let raw = b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n{\"a\":";
+    assert!(parse_response(raw).is_err());
+}
+
+#[test]
 fn a_truncated_chunked_response_is_an_error() {
     let cut = &CONTAINERS_HTTP[..CONTAINERS_HTTP.len() - 40];
     assert!(parse_response(cut).is_err());
