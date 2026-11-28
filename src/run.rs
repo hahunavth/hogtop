@@ -158,7 +158,7 @@ fn spawn_forwarding_signals(command: &mut Command) -> io::Result<Child> {
         CHILD.store(child.id() as i32, Ordering::SeqCst);
         for signal in FORWARDED {
             // SAFETY: `forward` is async-signal-safe: it reads atomics and
-            // calls kill, open, tcgetpgrp, getpgid and close.
+            // calls kill, open, tcgetpgrp, getpgrp and close.
             let mut action: libc::sigaction = unsafe { mem::zeroed() };
             action.sa_sigaction = forward as *const () as libc::sighandler_t;
             action.sa_flags = libc::SA_SIGINFO | libc::SA_RESTART;
@@ -198,7 +198,7 @@ extern "C" fn forward(signal: c_int, info: *mut libc::siginfo_t, _context: *mut 
     // SAFETY: the location is the calling thread's errno, and with SA_SIGINFO
     // the kernel passes a valid siginfo.
     let errno = unsafe { *errno_location() };
-    if sent_to_hogtop_alone(signal, unsafe { &*info }, child) {
+    if sent_to_hogtop_alone(signal, unsafe { &*info }) {
         unsafe { libc::kill(child, signal) };
     }
     unsafe { *errno_location() = errno };
@@ -209,30 +209,31 @@ extern "C" fn forward(signal: c_int, info: *mut libc::siginfo_t, _context: *mut 
 /// forwarding those too would deliver them twice. Vitest, Playwright and
 /// Compose read a second Ctrl-C as "quit now" and skip their cleanup.
 #[cfg(target_os = "linux")]
-fn sent_to_hogtop_alone(_signal: c_int, info: &libc::siginfo_t, _child: c_int) -> bool {
+fn sent_to_hogtop_alone(_signal: c_int, info: &libc::siginfo_t) -> bool {
     info.si_code == libc::SI_USER
 }
 
 /// macOS reports `si_code` 0 for kill() and for the terminal alike, so the
 /// test is whether the terminal reached the command itself: SIGINT and SIGHUP
 /// are not forwarded while the command is in the terminal's foreground
-/// process group.
+/// process group. The command shares hogtop's process group, so hogtop's own
+/// group is the command's.
 #[cfg(not(target_os = "linux"))]
-fn sent_to_hogtop_alone(signal: c_int, _info: &libc::siginfo_t, child: c_int) -> bool {
-    signal == libc::SIGTERM || !in_terminal_foreground(child)
+fn sent_to_hogtop_alone(signal: c_int, _info: &libc::siginfo_t) -> bool {
+    signal == libc::SIGTERM || !in_terminal_foreground()
 }
 
 #[cfg(not(target_os = "linux"))]
-fn in_terminal_foreground(child: c_int) -> bool {
+fn in_terminal_foreground() -> bool {
     let flags = libc::O_RDONLY | libc::O_NOCTTY | libc::O_NONBLOCK | libc::O_CLOEXEC;
-    // SAFETY: open, tcgetpgrp, getpgid and close are async-signal-safe.
+    // SAFETY: open, tcgetpgrp, getpgrp and close are async-signal-safe.
     let terminal = unsafe { libc::open(c"/dev/tty".as_ptr(), flags) };
     if terminal < 0 {
         return false;
     }
     let foreground = unsafe { libc::tcgetpgrp(terminal) };
     unsafe { libc::close(terminal) };
-    foreground > 0 && foreground == unsafe { libc::getpgid(child) }
+    foreground > 0 && foreground == unsafe { libc::getpgrp() }
 }
 
 #[cfg(target_os = "linux")]
