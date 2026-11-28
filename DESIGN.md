@@ -114,6 +114,9 @@ hogtop uses the second shape.
 - A waiter that reaches `--max-wait` marks its record `kept_until = now + 10 min` and exits with 75. A later call with the same owner, folder, and command takes that record back, along with its place in the line. The caller does not pass a ticket.
 - `HOGTOP_HELD` in the environment marks a nested call. A nested call runs at once and takes nothing.
 - The state lives in `$HOGTOP_HOME`, or by default in a per-user folder on a local file system.
+- A ticket names one holder or waiter record and its file in `live/`. A waiter record also stores its folder and its command, so a later call can match a kept place.
+- A pool is a named budget. v0.1 has one pool, `default`.
+- `hogtop -- <command>` exits with the command's exit code, with 128 plus the signal number when a signal ended the command, with 75 when `--max-wait` ran out, and with 125 when hogtop itself failed.
 
 ## Observation
 
