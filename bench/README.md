@@ -29,7 +29,7 @@ With hogtop, each session takes one budget point. The default budget is a quarte
 
 The runner sizes the block from available memory, measured before the release build. `--memory-fraction` sets the share of available memory that plain mode's three suites hold. The default of 0.8 keeps plain mode at about 80% of available memory, so a default run does not swap. Hogtop mode runs fewer workers at once, so it holds less. `--smoke` uses 0.1.
 
-`--past-memory` sizes plain mode to 125% of available memory instead. Run it only on a machine you can afford to lose. On a Mac, expect heavy swap writes, a much longer run, and on a disk low on space the out-of-memory dialog. On Linux without swap, or with zram, random data does not compress, so the OOM killer ends plain mode. On Linux with systemd-oomd, as on Ubuntu and Fedora, it can end the whole user session, terminal included.
+Running past memory is opt-in. The command below sizes plain mode to 125% of available memory. On a Mac, expect heavy swap writes, a much longer run, and on a disk low on space the out-of-memory dialog. On Linux without swap, or with zram, random data does not compress, so the OOM killer ends plain mode. On Linux with systemd-oomd, as on Ubuntu and Fedora, it can end the whole user session, terminal included.
 
 ```sh
 python3 bench/run.py --past-memory
@@ -53,7 +53,7 @@ The runner does six things:
 2. It builds hogtop and the suite in release mode, through `mise` when that is installed.
 3. It reads the core count from the suite's `--cpus`, the same source hogtop uses.
 4. It creates a temporary `HOGTOP_HOME`, so the bench queue never meets the queue on your machine.
-5. It runs four rounds of two runs. The runner waits between runs until the 1-minute load falls back to the baseline, for at most 120 s.
+5. It runs four rounds of two runs. The runner waits between runs until the 1-minute load falls near the baseline, for at most 120 s.
 6. It prints a Markdown table and writes the raw samples to `bench/results/bench-<UTC time>.json`. Git ignores that folder.
 
 Each session gets a clean environment. The runner drops `HOGTOP_*` and the worker variables, so a queue that wraps the bench cannot make the inner calls skip the line. Both modes run the same command in the same environment; the worker count differs because plain mode uses the core count minus one and hogtop sets `HOGTOP_CPUS`.
@@ -66,7 +66,7 @@ python3 bench/run.py --smoke
 
 The smoke run checks that the plumbing works. It measures nothing, because the suites are too short and too small to press the machine.
 
-`--rounds`, `--work`, `--memory-mb`, `--memory-fraction`, `--past-memory`, and `--timeout` override the defaults. `--work` is the total CPU work in a suite. `--memory-mb` is the block that each suite worker allocates, and it wins over `--memory-fraction`. `--memory-fraction` sizes that block from available memory. `--past-memory` sizes plain mode to 125% of available memory, and it cannot combine with `--memory-fraction`. `--timeout` is the longest that one run may take, in seconds, and it defaults to 900.
+`--rounds`, `--work`, `--memory-mb`, `--memory-fraction`, `--past-memory`, and `--timeout` override the defaults. `--work` is the total CPU work in a suite. `--memory-mb` is the block that each suite worker allocates, and it wins over `--memory-fraction` and `--past-memory`. `--memory-fraction` sizes that block from available memory. `--past-memory` sizes plain mode to 125% of available memory, and it cannot combine with `--memory-fraction`. `--timeout` is the longest that one run may take, in seconds, and it defaults to 900.
 
 A run that reaches `--timeout` is stopped, and the runner reports it as timed out. A failed or timed-out run stays out of the table, and the bench exits with 1.
 

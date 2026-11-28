@@ -176,7 +176,7 @@ def cell(runs: list[dict], pick, digits: int) -> str:
 def print_report(runs: list[dict], machine: dict, config: dict) -> None:
     loads = ", ".join(f"{run['load_before']:.2f}" for run in runs)
     print(f"\n{machine['cores']} cores, {machine['memory_total_mib'] / 1024:.1f} GiB total, "
-          f"{machine['memory_available_mib'] / 1024:.1f} GiB available, "
+          f"{machine['memory_available_mib'] / 1024:.1f} GiB available before the build, "
           f"{config['memory_mb']} MiB per worker, {machine['platform']}")
     print(f"1-minute load before each run: {loads}\n")
     print("| Metric | Without hogtop | With hogtop |\n| --- | --- | --- |")
@@ -192,7 +192,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--rounds", type=int, help="number of A B / B A rounds")
     parser.add_argument("--work", type=int, help="total CPU work units per suite")
     parser.add_argument("--memory-mb", type=int, help="MiB each suite worker allocates")
-    parser.add_argument("--timeout", type=int, default=RUN_TIMEOUT_S, help="run timeout, s")
+    parser.add_argument("--timeout", type=int, default=RUN_TIMEOUT_S,
+                        help=f"longest a run may take, s (default {RUN_TIMEOUT_S})")
     memory = parser.add_mutually_exclusive_group()
     memory.add_argument("--memory-fraction", type=float,
                         help="share of available memory plain mode allocates")
