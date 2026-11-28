@@ -2,8 +2,7 @@ mod queue_support;
 
 use std::process::Stdio;
 
-use hogtop::queue::Record;
-use queue_support::{TestQueue, finish, output, read, status};
+use queue_support::{TestQueue, finish, output, read, status, stderr, stdout};
 
 #[test]
 fn fifty_jobs_on_a_budget_of_two_run_two_at_a_time() {
@@ -142,7 +141,7 @@ fn a_leaked_or_empty_hogtop_held_still_queues() {
     let queue = TestQueue::new(1);
     // A process that outlives its slot keeps the variable, as a tmux pane does.
     let printed = output(&mut queue.hogtop(&["--", "sh", "-c", "echo $HOGTOP_HELD"]));
-    let leaked = String::from_utf8_lossy(&printed.stdout).trim().to_owned();
+    let leaked = stdout(&printed);
 
     // Inside the only slot, a real nested call runs at once.
     let script = r#""$0" --max-wait 0 -- touch nested.ran
@@ -156,13 +155,11 @@ fn a_leaked_or_empty_hogtop_held_still_queues() {
     assert!(queue.file("nested.ran").exists(), "the nested call ran");
 
     let held_ticket = queue
-        .records()
-        .into_iter()
-        .find_map(|record| match record {
-            Record::Holder(holder) => Some(holder.ticket.0),
-            Record::Waiter(_) => None,
-        })
-        .expect("the slot has a holder");
+        .holders()
+        .first()
+        .expect("the slot has a holder")
+        .ticket
+        .0;
     // The live ticket, with stdin open on another file of the same folder.
     let borrowed = format!("{held_ticket}:0");
     for held in ["", "7", "garbage", &leaked, &borrowed] {
@@ -174,11 +171,11 @@ fn a_leaked_or_empty_hogtop_held_still_queues() {
                 .stdin(other_file),
         );
         assert_eq!(printed.status.code(), Some(75), "HOGTOP_HELD={held:?}");
-        let warning = String::from_utf8_lossy(&printed.stderr);
+        let warning = stderr(&printed);
         assert!(warning.contains("HOGTOP_HELD"), "{held:?}: {warning}");
     }
     assert!(!queue.file("outside.ran").exists());
 
-    std::fs::write(queue.file("inside.release"), "").unwrap();
+    queue.release("inside");
     assert_eq!(finish(&mut inside).code(), Some(0));
 }

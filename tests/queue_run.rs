@@ -1,16 +1,10 @@
 mod queue_support;
 
 use std::os::unix::process::{CommandExt, ExitStatusExt};
-use std::process::Output;
 
 use hogtop::model::Pid;
-use hogtop::queue::Record;
 
-use queue_support::{TestQueue, finish, output, read, send, status};
-
-fn stdout(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stdout).trim().to_owned()
-}
+use queue_support::{TestQueue, finish, output, read, send, status, stderr, stdout};
 
 fn cores() -> u64 {
     std::thread::available_parallelism().unwrap().get() as u64
@@ -25,7 +19,7 @@ fn max_wait_exits_75_and_a_later_call_keeps_its_place() {
     let b = ["--max-wait", "0", "--", "sh", "-c", "echo b >> order"];
     let gave_up = output(&mut queue.hogtop(&b));
     assert_eq!(gave_up.status.code(), Some(75));
-    let said = String::from_utf8_lossy(&gave_up.stderr);
+    let said = stderr(&gave_up);
     assert!(said.contains("keeps its place in line until"), "{said}");
 
     let mut c = queue
@@ -88,7 +82,7 @@ fn a_queue_folder_that_is_a_symbolic_link_is_refused() {
 
     let printed = output(&mut queue.hogtop(&["--", "true"]));
     assert_eq!(printed.status.code(), Some(125));
-    let said = String::from_utf8_lossy(&printed.stderr);
+    let said = stderr(&printed);
     assert!(said.contains("symbolic link"), "{said}");
     assert!(!elsewhere.join("live").exists());
 }
@@ -190,7 +184,7 @@ fn a_damaged_record_file_costs_only_that_record() {
 
     let printed = output(&mut queue.hogtop(&["--", "true"]));
     assert_eq!(printed.status.code(), Some(0));
-    let warnings = String::from_utf8_lossy(&printed.stderr);
+    let warnings = stderr(&printed);
     for name in ["3.json", "4.json"] {
         assert!(warnings.contains(name), "no warning for {name}: {warnings}");
         assert!(!live.join(name).exists(), "{name} is still there");
@@ -202,14 +196,7 @@ fn a_holder_record_names_the_wrapper_process() {
     let queue = TestQueue::new(1);
     let mut wrapper = queue.blocker("a").spawn().expect("hogtop starts");
     queue.wait_for_file("a.started");
-    let pids: Vec<_> = queue
-        .records()
-        .into_iter()
-        .filter_map(|record| match record {
-            Record::Holder(holder) => Some(holder.pid),
-            Record::Waiter(_) => None,
-        })
-        .collect();
+    let pids: Vec<_> = queue.holders().iter().map(|holder| holder.pid).collect();
     assert_eq!(pids, [Pid(wrapper.id())]);
     queue.release("a");
     assert_eq!(finish(&mut wrapper).code(), Some(0));

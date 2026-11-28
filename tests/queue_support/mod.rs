@@ -14,7 +14,7 @@ use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use hogtop::model::WaitState;
+use hogtop::model::{Holder, WaitState};
 use hogtop::queue::Record;
 use tempfile::TempDir;
 
@@ -104,6 +104,16 @@ impl TestQueue {
             .collect()
     }
 
+    pub fn holders(&self) -> Vec<Holder> {
+        self.records()
+            .into_iter()
+            .filter_map(|record| match record {
+                Record::Holder(holder) => Some(holder),
+                Record::Waiter(_) => None,
+            })
+            .collect()
+    }
+
     /// Waits until `count` waiters are in line and not kept.
     pub fn wait_for_waiters(&self, count: usize) {
         wait_until(&format!("{count} waiters in line"), || {
@@ -182,6 +192,15 @@ fn drain(mut pipe: impl Read + Send + 'static) -> thread::JoinHandle<Vec<u8>> {
         let _ = pipe.read_to_end(&mut bytes);
         bytes
     })
+}
+
+/// What the command printed, trimmed.
+pub fn stdout(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout).trim().to_owned()
+}
+
+pub fn stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
 pub fn read(path: &Path) -> String {

@@ -2,19 +2,17 @@ mod queue_support;
 
 use std::process::{Command, Output};
 
+use queue_support::{stderr, stdout};
+
 fn hogtop(args: &[&str]) -> Output {
     queue_support::output(Command::new(env!("CARGO_BIN_EXE_hogtop")).args(args))
-}
-
-fn stderr(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
 #[test]
 fn help_lists_every_v0_1_command() {
     let output = hogtop(&["--help"]);
     assert_eq!(output.status.code(), Some(0));
-    let help = String::from_utf8_lossy(&output.stdout);
+    let help = stdout(&output);
     for flag in ["--once", "--json", "--cost", "--max-wait", "[COMMAND]..."] {
         assert!(help.contains(flag), "--help lacks {flag}:\n{help}");
     }
