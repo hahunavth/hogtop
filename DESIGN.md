@@ -183,7 +183,7 @@ hogtop hold --compose <project>       hold a slot while a Compose project runs
 hogtop init                           print setup for the agents found on this machine
 ```
 
-`hogtop -- <command>` gives the command a worker count through the variables its tools read: `HOGTOP_CPUS`, `VITEST_MAX_WORKERS`, `CARGO_BUILD_JOBS`, and `GOMAXPROCS`. hogtop sets a variable only when the caller has not set it. Environment variables pass through task runners such as `nx`, `pnpm`, and `mise` to the test runner. calmrun 0.6.0 appends `--maxWorkers` instead, so in a test it gave no hint to any command that ran Vitest through `nx`.
+`hogtop -- <command>` gives the command a worker count through the variables its tools read: `HOGTOP_CPUS`, `VITEST_MAX_WORKERS`, `CARGO_BUILD_JOBS`, and `GOMAXPROCS`. hogtop always sets `HOGTOP_CPUS`, since it is hogtop's own answer for this slot. It sets each of the others only when the caller has not set it. Environment variables pass through task runners such as `nx`, `pnpm`, and `mise` to the test runner. calmrun 0.6.0 appends `--maxWorkers` instead, so in a test it gave no hint to any command that ran Vitest through `nx`.
 
 `hogtop -- <command>` exits with the code of the command. Its own codes are 75 when `--max-wait` ran out and 125 when hogtop itself failed, so neither reads as a failure of the command. A usage error such as `--max-wait 1m` is a failure of hogtop and exits with 125. `--help` and `--version` exit with 0. On exit 75, hogtop prints one line to stderr with how long it waited and until when the same command keeps its place in the line.
 

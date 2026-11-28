@@ -50,8 +50,8 @@ Examples:
   hogtop --cost 2 -- cargo build  Take 2 budget points for a heavier command
   hogtop --max-wait 100 -- make   Give up after 100 s with exit code 75, keeping the place in line
 
-A command run through hogtop gets a worker count in HOGTOP_CPUS, VITEST_MAX_WORKERS,
-CARGO_BUILD_JOBS and GOMAXPROCS, unless the caller already set them.";
+A command run through hogtop gets its worker count in HOGTOP_CPUS, always, and in
+VITEST_MAX_WORKERS, CARGO_BUILD_JOBS and GOMAXPROCS unless the caller already set them.";
 
 #[derive(Parser, Debug)]
 #[command(
