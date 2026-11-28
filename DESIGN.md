@@ -205,7 +205,7 @@ v0.2 is the first release published to package registries, so the first publishe
 - **Processes** come from the `sysinfo` crate, which reads the cwd of each process on macOS and Linux.
 - **Containers** come from the Docker Engine API over its socket. The docker CLI is not required to run hogtop. The live Compose test needs the docker CLI with the `compose` plugin.
 - **The view** uses `ratatui`.
-- **Releases** use `cargo-dist` for Homebrew, the shell and PowerShell installers, and an npm package, so `npx hogtop` works. release-please writes the changelog.
+- **Releases** use `cargo-dist` for the GitHub Release, the shell installer, the Homebrew formula, and the npm package `hogtop`, so `npx hogtop` works. Linux builds link musl statically, so one archive runs on any distribution. The crate also publishes to crates.io. Windows is not in v0.1, so there is no PowerShell installer. release-please writes the changelog and opens the release pull request, and the maintainer tags the merged commit.
 - **License.** Apache-2.0.
 
 ## How we prove it
