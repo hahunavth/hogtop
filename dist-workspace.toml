@@ -13,8 +13,14 @@ targets = [
 ]
 installers = ["shell", "npm", "homebrew"]
 tap = "hahunavth/homebrew-tap"
+publish-jobs = ["./publish-crates", "./publish-npm", "./publish-homebrew"]
 pr-run-mode = "plan"
 github-attestations = true
+
+[dist.github-custom-job-permissions]
+"publish-crates" = { contents = "read", id-token = "write" }
+"publish-npm" = { contents = "read", id-token = "write" }
+"publish-homebrew" = { contents = "read" }
 
 [dist.github-action-commits]
 "actions/checkout" = "3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1"
