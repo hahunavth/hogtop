@@ -13,9 +13,11 @@ use hogtop::observe::Proc;
 use hogtop::view::live::{App, Events, Pane, Source, run};
 use hogtop::view::model::{Sort, View};
 use hogtop::view::text::RowKey;
-use ratatui::Terminal;
 use ratatui::backend::TestBackend;
+use ratatui::layout::Rect;
 use ratatui::style::Modifier;
+use ratatui::{Terminal, TerminalOptions, Viewport};
+use unicode_width::UnicodeWidthStr;
 use view_support::*;
 
 struct Fixture {
@@ -106,8 +108,18 @@ fn ctrl_c() -> Option<Event> {
 fn play(script: Vec<Option<Event>>) -> (App<Fixture>, Terminal<TestBackend>, u32) {
     let (fixture, samples) = Fixture::new();
     let mut app = App::new(fixture, true);
-    let mut terminal = Terminal::new(TestBackend::new(100, 40)).unwrap();
-    run(&mut terminal, &mut app, &mut Script(script.into())).expect("the loop ends on a quit key");
+    // A fixed viewport lets a scripted resize reach the layout, as the
+    // terminal's own size does in the live view.
+    let mut terminal = Terminal::with_options(
+        TestBackend::new(100, 40),
+        TerminalOptions {
+            viewport: Viewport::Fixed(Rect::new(0, 0, 100, 40)),
+        },
+    )
+    .unwrap();
+    let ended = run(&mut terminal, &mut app, &mut Script(script.into()))
+        .expect("the loop ends on a quit key");
+    assert!(ended.is_none(), "a signal ended the loop");
     terminal.draw(|frame| app.draw(frame)).unwrap();
     (app, terminal, samples.get())
 }
@@ -146,8 +158,9 @@ fn ctrl_c_quits_from_any_pane() {
 
 #[test]
 fn esc_first_closes_an_open_pane() {
-    let (app, ..) = play(vec![char_key('?'), key(KeyCode::Esc), key(KeyCode::Esc)]);
+    let (app, _, samples) = play(vec![char_key('?'), key(KeyCode::Esc), None, char_key('q')]);
     assert_eq!(app.pane(), Pane::None);
+    assert_eq!(samples, 1, "the loop ended on the first Esc");
 }
 
 #[test]
@@ -233,5 +246,16 @@ fn s_sorts_by_memory_and_back_to_cpu() {
 fn a_tick_samples_again_and_a_resize_redraws() {
     let (_, terminal, samples) = play(vec![None, Some(Event::Resize(60, 30)), None, char_key('q')]);
     assert_eq!(samples, 2);
-    assert!(screen_lines(&terminal)[0].starts_with("hogtop · 8 cores"));
+    let lines = screen_lines(&terminal);
+    assert!(lines[0].starts_with("hogtop · 8 cores"));
+    let heading = lines
+        .iter()
+        .find(|line| line.starts_with("SESSION / WORK"))
+        .unwrap();
+    assert!(
+        !heading.contains("MEM"),
+        "the 60-column layout kept MEM: {heading}"
+    );
+    assert!(!heading.contains("AGE"), "{heading}");
+    assert!(lines.iter().all(|line| line.width() <= 60), "{lines:#?}");
 }

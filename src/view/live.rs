@@ -8,7 +8,7 @@ use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::Frame;
 use ratatui::Terminal;
 use ratatui::backend::Backend;
-use ratatui::layout::{Constraint, Layout};
+use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span as Styled};
 use ratatui::widgets::{Block, Paragraph};
@@ -329,6 +329,9 @@ where
                 if app.on_key(key) == Flow::Quit {
                     return Ok(None);
                 }
+            }
+            Some(Event::Resize(columns, rows)) => {
+                terminal.resize(Rect::new(0, 0, columns, rows))?;
             }
             Some(_) => {}
             None => {
