@@ -74,6 +74,24 @@ impl Home {
         })
     }
 
+    /// Whether the ticket's record file is still the one `lock` holds, by
+    /// device and inode. A pass removes a record without its process, so the
+    /// file at a ticket can be one that another call wrote.
+    pub fn holds_file(&self, ticket: Ticket, lock: &File) -> bool {
+        let Ok(open) = lock.metadata() else {
+            return false;
+        };
+        fs::metadata(self.record_path(ticket))
+            .is_ok_and(|record| record.dev() == open.dev() && record.ino() == open.ino())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn at(root: PathBuf) -> anyhow::Result<Self> {
+        create_own_folder(&root)?;
+        create_own_folder(&root.join("live"))?;
+        Ok(Self { root })
+    }
+
     pub fn lock(&self) -> anyhow::Result<Locked<'_>> {
         let lock = OpenOptions::new()
             .create(true)

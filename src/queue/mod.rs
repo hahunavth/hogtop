@@ -8,7 +8,6 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use anyhow::Context;
 use serde::{Deserialize, Serialize};
 
 use crate::model::{
@@ -217,7 +216,8 @@ impl Queue {
     /// Drops the dead records, and turns the caller's record into a holder
     /// when the admission function admits it. Only the waiter itself does
     /// that: its new record is locked before it replaces the old one, and only
-    /// the waiter's process can keep that lock.
+    /// the waiter's process can keep that lock. A place whose record file was
+    /// removed or replaced has ended.
     fn pass(
         &self,
         locked: &Locked,
@@ -225,6 +225,9 @@ impl Queue {
         place: &mut Place,
         now: UnixMillis,
     ) -> anyhow::Result<Turn> {
+        if !self.home.holds_file(place.ticket, &place.lock) {
+            return Err(lost(place.ticket));
+        }
         let mut turn = None;
         let pass = admit(&snapshot.records, &live_set(snapshot), now, self.budget);
         for decision in &pass.decisions {
@@ -278,8 +281,12 @@ impl Snapshot {
     fn waiter(&self, ticket: Ticket) -> anyhow::Result<&Waiter> {
         self.waiters()
             .find(|waiter| waiter.ticket == ticket)
-            .with_context(|| format!("the queue lost ticket {}", ticket.0))
+            .ok_or_else(|| lost(ticket))
     }
+}
+
+fn lost(ticket: Ticket) -> anyhow::Error {
+    anyhow::anyhow!("the queue lost ticket {}", ticket.0)
 }
 
 fn live_set(snapshot: &Snapshot) -> HashSet<Ticket> {
@@ -309,4 +316,62 @@ fn label(command: &[String]) -> Label {
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| program.to_owned());
     Label::Command(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{AgentKind, AgentSession};
+
+    fn queue() -> (tempfile::TempDir, Queue) {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        let home = Home::at(folder.path().join("home")).expect("a queue folder");
+        (folder, Queue::new(home, BudgetPoints(2)))
+    }
+
+    fn waiter(ticket: u64, command: &str) -> Waiter {
+        Waiter {
+            ticket: Ticket(ticket),
+            pool: Pool("default".into()),
+            points: BudgetPoints(1),
+            budget: BudgetPoints(2),
+            owner: Owner {
+                agent: Some(AgentSession {
+                    pid: Pid(7),
+                    started_at: UnixMillis(0),
+                    kind: AgentKind::Claude,
+                }),
+                worktree: None,
+            },
+            cwd: PathBuf::from("/repo"),
+            command: vec![command.into()],
+            since: UnixMillis(0),
+            state: WaitState::Waiting,
+        }
+    }
+
+    #[test]
+    fn a_pass_ends_a_place_whose_record_another_call_wrote() {
+        let (_folder, queue) = queue();
+        let locked = queue.home.lock().expect("state.lock");
+        let mut place = Place {
+            ticket: Ticket(0),
+            lock: locked
+                .write(&Record::Waiter(waiter(0, "slow")))
+                .expect("a record"),
+        };
+        locked.remove(Ticket(0));
+        let _other = locked
+            .write(&Record::Waiter(waiter(0, "fast")))
+            .expect("a second call's record");
+
+        let snapshot = locked.read().expect("a read");
+        let error = queue
+            .pass(&locked, &snapshot, &mut place, UnixMillis(10))
+            .expect_err("the place lost its record");
+        assert_eq!(format!("{error:#}"), "the queue lost ticket 0");
+
+        let after = locked.read().expect("a second read");
+        assert_eq!(after.waiters().count(), 1, "the other record is untouched");
+    }
 }
