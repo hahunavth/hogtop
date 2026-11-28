@@ -38,6 +38,7 @@ breaking=(
   "breaks/live-ticket.cfg|Invariant TicketOrder is violated."
   "breaks/keep-dead.cfg|Invariant Swept is violated."
   "breaks/ticket-only.cfg|Action property OwnAdmission is violated."
+  "breaks/give-up-by-ticket.cfg|Action property OwnRecord is violated."
   "breaks/no-poll-fairness.cfg|Temporal properties were violated."
 )
 

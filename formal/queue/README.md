@@ -7,9 +7,10 @@
 - The live points fit the budget of every live holder (`EveryHolderBudget`). This property is over records, not running processes: a holder whose record is damaged stops counting, as DESIGN.md accepts.
 - A holder whose cost is above every budget is the only holder (`OversizeAlone`).
 - A new ticket is above every ticket on disk at the join (`TicketOrder`).
-- After a pass, no dead or damaged record is left, and no kept place has expired (`Swept`).
+- After a pass that acts on its own record, no dead or damaged record is left, and no kept place has expired (`Swept`). A pass that finds its own record gone returns before admission, so it sweeps only what its read removed.
 - A call that becomes a holder had no live waiter ahead of it in line order (`HeadFirst`), and no live waiter of its own class with a lower ticket (`FirstCome`).
 - A call becomes a holder only under a record it wrote itself, never under a record another call wrote on the same ticket (`OwnAdmission`).
+- A live call keeps its record: the record at its ticket changes only when it is damaged, or when that same call rewrites it (`OwnRecord`).
 - A waiter that stays a waiter is admitted (`Liveness`), when every call polls and every command exits.
 
 ## Run it
@@ -18,7 +19,7 @@
 formal/queue/check.sh
 ```
 
-The default run hashes the files in `sync.sha256`, then runs three passing configs and ten break configs. It fails when a passing config fails, or when a break does not fail with its recorded message. Each run writes the TLC state and log of a config to a temporary folder, and deletes the folder when every config passes. A failed run keeps it and prints the path.
+The default run hashes the files in `sync.sha256`, then runs three passing configs and eleven break configs. It fails when a passing config fails, or when a break does not fail with its recorded message. Each run writes the TLC state and log of a config to a temporary folder, and deletes the folder when every config passes. A failed run keeps it and prints the path.
 
 ```sh
 formal/queue/check.sh --check-sync   # compare the code with sync.sha256
@@ -50,6 +51,8 @@ formal/queue/check.sh --write-sync   # record the current hashes and commit
 | `Tick` | the clock, `--max-wait` and `KEEP_PLACE_FOR` |
 | every pass | `admit` in `src/queue/admission.rs` decides which records to drop and which to admit |
 
+A pass that finds its own record gone returns before `admit`, so it drops only the damaged records that its read removed, and dead records stay for the next pass.
+
 `Line` and `read_line` in `src/queue/mod.rs` only read the queue. They write no file, and the model does not cover them.
 
 ## The break configs
@@ -67,6 +70,7 @@ Each break removes one rule of the model. A break that passes means the property
 | `live-ticket` | the next ticket comes from the live records, not from the highest ticket on disk | `TicketOrder` |
 | `keep-dead` | a pass drops no dead or damaged record | `Swept` |
 | `ticket-only` | a place matches the record at its ticket by ticket only, as the code did before the fix | `OwnAdmission` |
+| `give-up-by-ticket` | a pass writes its kept record at its ticket without checking that the record there is its own | `OwnRecord` |
 | `no-poll-fairness` | a waiter's polls lose their fairness | `Liveness` |
 
 ## What the model leaves out

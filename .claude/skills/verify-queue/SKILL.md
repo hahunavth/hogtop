@@ -12,9 +12,10 @@ The model in `formal/queue/` describes the queue in `src/queue/` and the wrapper
 - The live points fit the budget of every live holder, and the property is over records, not running processes.
 - A holder whose cost is above every budget is the only holder.
 - A new ticket is above every ticket on disk at the join.
-- After a pass, no dead or damaged record is left, and no kept place has expired.
+- After a pass that acts on its own record, no dead or damaged record is left, and no kept place has expired.
 - A call that becomes a holder had no live waiter ahead of it in line order, and none of its own class with a lower ticket.
 - A call becomes a holder only under the record file it wrote and locked.
+- A live call keeps its record: the record at its ticket changes only when it is damaged, or when that same call rewrites it.
 - A waiter that stays a waiter is admitted, when every call polls and every command exits.
 
 Safety runs three calls, with tickets 0 to 2 and time 0 to 3. Liveness runs two calls, with tickets 0 to 1 and one time step, and every call joins once. The four-call ticket-reuse check runs tickets 0 to 3 with time standing still, and takes about half a minute. A command has at most one child, and a kept place lasts 2 time units. The request key stands for the owner, folder and command that a kept place matches.
@@ -30,14 +31,14 @@ The model covers seven files.
 
 The model follows `Queue::join`, `Queue::poll`, `Queue::give_up` and `Queue::pass` in `src/queue/mod.rs`, `admit` in `src/queue/admission.rs`, `Home::lock`, `Home::holds` and `Home::holds_file`, `Locked::read` and `read_record` in `src/queue/home.rs`, and `run` in `src/run.rs`. `Line` and `read_line` only read the queue, and the model does not cover them.
 
-Those files and their sha256 are listed in `formal/queue/sync.sha256`, at sync commit `81c2eb2`. Run `formal/queue/check.sh --check-sync` first. It names every covered file that changed since the model was last read against the code. Move the sync commit forward with `--write-sync` only after you have confirmed that the model still describes the code. `DESIGN.md` is not hashed, so read its "Queue mechanics" section yourself.
+Those files and their sha256 are listed in `formal/queue/sync.sha256`, at sync commit `09a939c`. Run `formal/queue/check.sh --check-sync` first. It names every covered file that changed since the model was last read against the code. Move the sync commit forward with `--write-sync` only after you have confirmed that the model still describes the code. `DESIGN.md` is not hashed, so read its "Queue mechanics" section yourself.
 
 A code change makes this check STALE. It cannot break TLC, because the model is hand-written. When the sync check names a file, read `queue.tla` against the new code and rerun the configs.
 
 ## How to run
 
 ```sh
-formal/queue/check.sh              # hashes, three passing configs, ten break configs
+formal/queue/check.sh              # hashes, three passing configs, eleven break configs
 formal/queue/check.sh --check-sync
 formal/queue/check.sh --write-sync
 ```
@@ -72,6 +73,7 @@ Each break removes one rule, and each must fail with its recorded message.
 | `breaks/live-ticket.cfg` | `Invariant TicketOrder is violated.` |
 | `breaks/keep-dead.cfg` | `Invariant Swept is violated.` |
 | `breaks/ticket-only.cfg` | `Action property OwnAdmission is violated.` |
+| `breaks/give-up-by-ticket.cfg` | `Action property OwnRecord is violated.` |
 | `breaks/no-poll-fairness.cfg` | `Temporal properties were violated.` |
 
 TLC exits 0 when a run passes. It exits 12 for a violated invariant or action property, and 13 for a violated temporal property. `check.sh` reads the message, not only the exit code.

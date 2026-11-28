@@ -14,6 +14,7 @@ PrefixAdmit == 5
 LiveTicket == 6
 KeepDead == 7
 TicketOnly == 8
+GiveUpByTicket == 9
 
 ASSUME Calls # {}
 ASSUME SmallBudget >= 1 /\ SmallBudget <= Budget
@@ -99,6 +100,10 @@ DropSet ==
           \/ kind[t] = "damaged"
           \/ (kind[t] \in {"waiting", "holder"} /\ ~LockLive(t))
           \/ (kind[t] = "kept" /\ keptUntil[t] <= now)}
+
+\* Snapshot::read drops a record it cannot parse, and a pass that finds its own
+\* record gone returns before admit. Dead records stay for the next pass.
+ReadDrop == {t \in Tickets : kind[t] = "damaged"}
 
 RankOf(c) == IF c \in Persons THEN 0 ELSE 1
 RankFor(owner, t) == RankOf(owner[t])
@@ -215,28 +220,29 @@ Join(c) ==
 Poll(c) ==
   LET t == ticketOf[c]
       lost == ~Ours(c)
+      dropped == IF lost THEN ReadDrop ELSE DropSet
       admitted == ~lost /\ t \in PassPrefix(c)
       p == AdmitPointsFor(recOwner, t, PrefixBudget(c))
   IN
   /\ stage[c] = "waiting"
   /\ kind' = [u \in Tickets |->
-                IF u \in DropSet THEN "none"
+                IF u \in dropped THEN "none"
                 ELSE IF admitted /\ u = t THEN "holder"
                 ELSE kind[u]]
   /\ recOwner' = [u \in Tickets |->
-                    IF u \in DropSet THEN 0 ELSE recOwner[u]]
+                    IF u \in dropped THEN 0 ELSE recOwner[u]]
   /\ points' = [u \in Tickets |->
                   IF admitted /\ u = t THEN p
-                  ELSE IF u \in DropSet THEN 1
+                  ELSE IF u \in dropped THEN 1
                   ELSE points[u]]
   /\ keptUntil' = [u \in Tickets |->
-                     IF u \in DropSet THEN 0 ELSE keptUntil[u]]
+                     IF u \in dropped THEN 0 ELSE keptUntil[u]]
   /\ stage' = [stage EXCEPT ![c] = IF lost THEN "done"
                                   ELSE IF admitted THEN "holder"
                                   ELSE "waiting"]
   /\ wrapperAlive' = [wrapperAlive EXCEPT ![c] = ~lost]
   /\ ticketOf' = [ticketOf EXCEPT ![c] = IF lost THEN -1 ELSE t]
-  /\ afterPass' = TRUE
+  /\ afterPass' = ~lost
   /\ UNCHANGED <<childAlive, spawned, now, ticketOrdered>>
 
 \* Queue::give_up: a last pass, then a kept record unlocked, or admission.
@@ -245,22 +251,24 @@ GiveUp(c) ==
       lost == ~Ours(c)
       admitted == ~lost /\ t \in PassPrefix(c)
       p == AdmitPointsFor(recOwner, t, PrefixBudget(c))
-      kept == ~lost /\ ~admitted
+      own == IF Break = GiveUpByTicket THEN t # -1 /\ kind[t] = "waiting" ELSE ~lost
+      kept == own /\ ~admitted
+      dropped == IF lost THEN ReadDrop ELSE DropSet
   IN
   /\ stage[c] = "waiting"
   /\ kind' = [u \in Tickets |->
-                IF u \in DropSet THEN "none"
+                IF u \in dropped THEN "none"
                 ELSE IF admitted /\ u = t THEN "holder"
                 ELSE IF kept /\ u = t THEN "kept"
                 ELSE kind[u]]
   /\ recOwner' = [u \in Tickets |->
-                    IF u \in DropSet THEN 0 ELSE recOwner[u]]
+                    IF u \in dropped THEN 0 ELSE recOwner[u]]
   /\ points' = [u \in Tickets |->
                   IF admitted /\ u = t THEN p
-                  ELSE IF u \in DropSet THEN 1
+                  ELSE IF u \in dropped THEN 1
                   ELSE points[u]]
   /\ keptUntil' = [u \in Tickets |->
-                     IF u \in DropSet THEN 0
+                     IF u \in dropped THEN 0
                      ELSE IF kept /\ u = t THEN now + KEEP
                      ELSE keptUntil[u]]
   /\ stage' = [stage EXCEPT ![c] = IF lost THEN "done"
@@ -268,7 +276,7 @@ GiveUp(c) ==
                                   ELSE "kept"]
   /\ wrapperAlive' = [wrapperAlive EXCEPT ![c] = admitted]
   /\ ticketOf' = [ticketOf EXCEPT ![c] = IF admitted THEN t ELSE -1]
-  /\ afterPass' = TRUE
+  /\ afterPass' = ~lost
   /\ UNCHANGED <<childAlive, spawned, now, ticketOrdered>>
 
 \* The command inherits the holder lock, so the slot lives until it exits.
@@ -394,6 +402,20 @@ OwnAdmission ==
   [][\A c \in Calls :
       (stage[c] # "holder" /\ stage'[c] = "holder") =>
         recOwner'[ticketOf'[c]] = c]_vars
+
+\* Safety: a live call keeps its record. The record at its ticket changes only
+\* when it is damaged, or when that call's own pass rewrites it.
+OwnRecord ==
+  [][\A c \in Calls :
+      \A t \in Tickets :
+        (  /\ kind[t] \in {"waiting", "holder"}
+           /\ recOwner[t] = c
+           /\ LockLive(t)
+           /\ (kind'[t] # kind[t] \/ recOwner'[t] # c)
+        ) =>
+        \/ kind'[t] = "damaged"
+        \/ (recOwner'[t] = c
+            /\ (stage'[c] # stage[c] \/ ticketOf'[c] # ticketOf[c]))]_vars
 
 \* Liveness: a waiter that stays a waiter is admitted.
 Liveness ==

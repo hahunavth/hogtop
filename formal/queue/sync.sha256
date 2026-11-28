@@ -1,6 +1,6 @@
 # Files the model describes. Rewrite with formal/queue/check.sh --write-sync.
-# sync-commit: 81c2eb2c5293cf63072fef342d2fc147257b706c
-d5e12a108084e49e5f973ebc37b7edfca2edf3ac32b9e508518f9c5d783c09d6  src/queue/mod.rs
+# sync-commit: 09a939c82336923fc3d3cdd8a8e804c784c34e52
+fa5ebf7a3a8f85bc5a8d93d1b4a96ee876f73ecee89d3d81df3c0aec90b3a0a1  src/queue/mod.rs
 2d2049569264f7a614ae78f1d69715a2f735023c82d637371ed005360e248f3f  src/queue/admission.rs
 5f77616b288bfd4bb501957d26dba94a5ca02fb487fddd062ec2a0822f02bab2  src/queue/home.rs
 c70b4acb81b0111836dbb3b933bbbeae66a4e834a9006ba9a76881c5697ec54c  src/run.rs
