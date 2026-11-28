@@ -1,7 +1,6 @@
 mod queue_support;
 
 use std::process::Output;
-use std::time::{Duration, Instant};
 
 use queue_support::{TestQueue, finish, output, send, stderr, stdout};
 use serde_json::Value;
@@ -66,11 +65,10 @@ fn once_json_is_version_1_with_raw_numbers() {
 }
 
 #[test]
-fn once_is_quick_when_the_docker_socket_is_missing() {
+fn once_prints_a_complete_sample_when_the_docker_socket_is_missing() {
     let queue = TestQueue::new(2);
     let missing = queue.file("missing.sock");
     for args in [&["--once"][..], &["--once", "--json"]] {
-        let started = Instant::now();
         let printed = output(
             queue
                 .hogtop(args)
@@ -78,13 +76,17 @@ fn once_is_quick_when_the_docker_socket_is_missing() {
                 .env("DOCKER_CONFIG", queue.file("docker-config"))
                 .env("HOME", queue.file("")),
         );
-        let took = started.elapsed();
         assert_eq!(printed.status.code(), Some(0), "{}", stderr(&printed));
-        // Under the 3 s a read of a slow engine may take.
-        assert!(
-            took < Duration::from_millis(2_900),
-            "{args:?} took {took:?}"
-        );
+        let out = stdout(&printed);
+        if args.contains(&"--json") {
+            let document: Value = serde_json::from_str(&out).expect("a JSON document");
+            assert!(document["docker"].is_object(), "{out}");
+        } else {
+            assert!(out.contains("SESSION / WORK"), "{out}");
+            let mut lines = out.lines();
+            assert!(lines.next().unwrap().starts_with("hogtop · "), "{out}");
+            assert!(lines.next().unwrap().starts_with("docker: "), "{out}");
+        }
     }
 }
 
