@@ -200,7 +200,6 @@ docker: OrbStack, 17 containers · queue: 1/2 points, 1 waiting
 
 SESSION / WORK                        CPU   MEM  AGE  NOTE
 claude 4167  app-a                   221%  130M
-  other processes (15)               221%  130M
 claude 33006  app-b                  213%  2.3G
   vitest (10)                        211%  2.2G   4m  skipped queue
                                                       9 workers
@@ -216,7 +215,7 @@ QUEUE             WORKTREE          COMMAND             PTS    WAIT
 running  codex    app-d             cargo                 1     12s
 next     you      app-e             pnpm build            1      8s
 
-q quit  ↑↓ select  enter details  s sort: cpu  ? help
+q quit  ctrl-c quit  ↑↓ select  enter details  s sort: cpu  ? help
 ```
 
 - **Header.** Line 1 has the core count, the 1-minute load average, the CPU of the whole machine, and memory and swap, used of total. The CPU comes from the machine's global CPU use over the sample window, not from the rows. Line 2 has the Docker engine, named from its socket's path, and its container count, or why it was not reached. Then the queue: points held of the budget, and how many callers wait, or `busy` when another process held the lock. The budget is the smallest among the live records and this shell's own.
@@ -247,7 +246,7 @@ The NOTE column holds words, never symbols, so it needs no legend. A row with se
 
 Holders come first as `running`, then waiters in the order admission takes them, person before agent and then by ticket, the first one as `next`, then kept places as `kept`, with the time left before each expires. The columns are the state, `you` or the agent's kind, the worktree, the command (a holder's record keeps only the tool's name), the points, and the time waited or run. The panel is hidden when nothing is held, waiting or kept.
 
-The view only reads the queue. `queue::read_line` takes `state.lock` shared, only while it reads the records, so no pass runs meanwhile, and it writes no file. The lock is tried without blocking, three times with 5 ms pauses. A held lock then costs a tick only a few milliseconds. The queue is left unread and the header says `queue: busy`. Before reading, the view makes the same folder checks a pass makes, which only read: not a symbolic link, owned by this user, on a local file system. Dead and damaged records stay for the next pass to remove, and a queue folder that no call has made is not created.
+The view only reads the queue. `queue::read_line` takes `state.lock` shared, only while it reads the records, so no pass runs meanwhile, and it writes no file. The lock is tried without blocking, and retried three times with 5 ms pauses. A held lock then costs a tick only a few milliseconds. The queue is left unread and the header says `queue: busy`. Before reading, the view makes the same folder checks a pass makes, which only read: not a symbolic link, owned by this user, on a local file system. Dead and damaged records stay for the next pass to remove, and a queue folder that no call has made is not created.
 
 ### Keys
 

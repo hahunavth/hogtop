@@ -38,7 +38,6 @@ pub trait Events {
     fn next(&mut self, timeout: Duration) -> io::Result<Option<Event>>;
 }
 
-/// Restores the terminal and ends the process on SIGINT, SIGTERM or SIGHUP.
 /// The wait runs on its own thread because the event loop cannot see a signal
 /// once the terminal is gone.
 pub fn restore_on_signal() -> io::Result<()> {
@@ -282,7 +281,6 @@ s         sort by CPU or by memory
 ?         this help
 Nothing in this view changes the machine.";
 
-/// Draws, reads keys, and samples once per [`TICK`] until the person quits.
 pub fn run<B: Backend, S: Source>(
     terminal: &mut Terminal<B>,
     app: &mut App<S>,
