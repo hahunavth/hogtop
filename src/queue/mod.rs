@@ -19,7 +19,7 @@ use crate::model::{
     BudgetPoints, Holder, Label, Liveness, Owner, Pool, Ticket, UnixMillis, WaitState, Waiter,
 };
 
-pub use admission::{Decision, admit};
+pub use admission::{Decision, Pass, admit};
 pub use home::Home;
 use home::{Locked, Snapshot};
 
@@ -59,8 +59,15 @@ pub struct Place {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Turn {
-    Admitted,
+    Admitted(Share),
     Waiting,
+}
+
+/// The points a holder took, out of the budget it was admitted against.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Share {
+    pub points: BudgetPoints,
+    pub budget: BudgetPoints,
 }
 
 pub struct Queue {
@@ -96,6 +103,7 @@ impl Queue {
         let waiter = match kept {
             Some(kept) => Waiter {
                 points: request.points,
+                budget: self.budget,
                 state: WaitState::Waiting,
                 ..kept.clone()
             },
@@ -103,6 +111,7 @@ impl Queue {
                 ticket: snapshot.next_ticket,
                 pool: Pool("default".into()),
                 points: request.points,
+                budget: self.budget,
                 owner: request.owner.clone(),
                 cwd: request.cwd.clone(),
                 command: request.command.clone(),
@@ -132,12 +141,12 @@ impl Queue {
     /// For a waiter at `--max-wait`: the place, when a last pass let it in.
     /// Otherwise its record is kept, unlocked, for `KEEP_PLACE_FOR`, and the
     /// answer is `None`.
-    pub fn give_up(&self, mut place: Place) -> anyhow::Result<Option<Place>> {
+    pub fn give_up(&self, mut place: Place) -> anyhow::Result<Option<(Place, Share)>> {
         let locked = self.home.lock()?;
         let now = now();
         let snapshot = locked.read()?;
-        if self.pass(&locked, &snapshot, &mut place, now)? == Turn::Admitted {
-            return Ok(Some(place));
+        if let Turn::Admitted(share) = self.pass(&locked, &snapshot, &mut place, now)? {
+            return Ok(Some((place, share)));
         }
         let Some(waiter) = snapshot.waiter(place.ticket) else {
             bail!("the queue lost ticket {}", place.ticket.0)
@@ -162,27 +171,32 @@ impl Queue {
         now: UnixMillis,
     ) -> anyhow::Result<Turn> {
         let mut turn = None;
-        for decision in admit(&snapshot.records, &live_set(snapshot), now, self.budget) {
+        let pass = admit(&snapshot.records, &live_set(snapshot), now, self.budget);
+        for decision in pass.decisions {
             match decision {
                 Decision::Drop(ticket) => locked.remove(ticket),
-                Decision::Admit(ticket) if ticket == place.ticket => {
+                Decision::Admit(ticket, points) if ticket == place.ticket => {
                     let Some(waiter) = snapshot.waiter(ticket) else {
                         bail!("the queue lost ticket {}", ticket.0)
                     };
                     let holder = Holder {
                         ticket,
                         pool: waiter.pool.clone(),
-                        points: waiter.points,
+                        points,
+                        budget: waiter.budget,
                         owner: waiter.owner.clone(),
                         label: label(&waiter.command),
                         since: now,
                         liveness: Liveness::Lock,
                     };
                     place.lock = locked.write(&Record::Holder(holder))?;
-                    turn = Some(Turn::Admitted);
+                    turn = Some(Turn::Admitted(Share {
+                        points,
+                        budget: pass.budget,
+                    }));
                 }
                 // That waiter admits itself on its next poll.
-                Decision::Admit(_) => {}
+                Decision::Admit(..) => {}
             }
         }
         match turn {

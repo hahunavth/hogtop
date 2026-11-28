@@ -117,3 +117,21 @@ fn a_killed_waiter_at_the_head_stops_blocking_the_line() {
     assert!(!queue.file("head.ran").exists());
     assert_eq!(finish(&mut holder).code(), Some(0));
 }
+
+#[test]
+fn a_caller_with_a_larger_budget_cannot_admit_past_the_smaller_live_one() {
+    let queue = TestQueue::new(1);
+    let mut holder = queue.blocker("a").spawn().expect("hogtop starts");
+    queue.wait_for_file("a.started");
+
+    let larger = status(
+        queue
+            .hogtop(&["--max-wait", "1", "--", "touch", "b.ran"])
+            .env("HOGTOP_BUDGET", "8"),
+    );
+    assert_eq!(larger.code(), Some(75), "a second job ran on a budget of 1");
+    assert!(!queue.file("b.ran").exists());
+
+    queue.release("a");
+    assert_eq!(finish(&mut holder).code(), Some(0));
+}

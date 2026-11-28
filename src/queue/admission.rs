@@ -12,27 +12,44 @@ use super::Record;
 pub enum Decision {
     /// The record's process is gone, or its kept place ran out.
     Drop(Ticket),
-    /// The waiter takes its points and becomes a holder.
-    Admit(Ticket),
+    /// The waiter takes these points and becomes a holder.
+    Admit(Ticket, BudgetPoints),
+}
+
+/// The decisions of one pass, and the budget it admitted against.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pass {
+    pub budget: BudgetPoints,
+    pub decisions: Vec<Decision>,
 }
 
 /// `live` holds the tickets whose process still keeps its lock. A kept waiter
 /// has no process: it keeps its place until `until` but blocks no one, since
 /// nobody is there to run.
+///
+/// The budget belongs to the machine, not to one caller: the pass admits
+/// against the smallest budget among the caller and the live records.
 pub fn admit(
     records: &[Record],
     live: &HashSet<Ticket>,
     now: UnixMillis,
-    budget: BudgetPoints,
-) -> Vec<Decision> {
+    caller: BudgetPoints,
+) -> Pass {
     let mut decisions = Vec::new();
+    let mut budget = caller;
     let mut used = 0;
     let mut line = Vec::new();
     for record in records {
         match record {
-            Record::Holder(holder) if live.contains(&holder.ticket) => used += holder.points.0,
+            Record::Holder(holder) if live.contains(&holder.ticket) => {
+                used += holder.points.0;
+                budget = budget.min(holder.budget);
+            }
             Record::Waiter(waiter) => match waiter.state {
-                WaitState::Waiting if live.contains(&waiter.ticket) => line.push(waiter),
+                WaitState::Waiting if live.contains(&waiter.ticket) => {
+                    budget = budget.min(waiter.budget);
+                    line.push(waiter);
+                }
                 WaitState::Kept { until } if until > now => {}
                 WaitState::Waiting | WaitState::Kept { .. } => {
                     decisions.push(Decision::Drop(waiter.ticket));
@@ -44,13 +61,14 @@ pub fn admit(
     line.sort_by_key(|waiter| (waiter.owner.class(), waiter.ticket));
 
     for waiter in line {
-        if used + waiter.points.0 > budget.0 {
+        let points = waiter.points.min(budget);
+        if used + points.0 > budget.0 {
             break;
         }
-        used += waiter.points.0;
-        decisions.push(Decision::Admit(waiter.ticket));
+        used += points.0;
+        decisions.push(Decision::Admit(waiter.ticket, points));
     }
-    decisions
+    Pass { budget, decisions }
 }
 
 #[cfg(test)]
@@ -65,6 +83,9 @@ mod tests {
     use Decision::{Admit, Drop};
 
     const NOW: UnixMillis = UnixMillis(1_000);
+    /// The budget of every record unless a case sets one: above every
+    /// caller's, so the caller's budget decides.
+    const LARGE: BudgetPoints = BudgetPoints(100);
 
     fn owner(class: Class) -> Owner {
         Owner {
@@ -82,6 +103,7 @@ mod tests {
             ticket: Ticket(ticket),
             pool: Pool("default".into()),
             points: BudgetPoints(points),
+            budget: LARGE,
             owner: owner(Class::Agent),
             label: Label::Command("cargo".into()),
             since: UnixMillis(0),
@@ -94,6 +116,7 @@ mod tests {
             ticket: Ticket(ticket),
             pool: Pool("default".into()),
             points: BudgetPoints(points),
+            budget: LARGE,
             owner: owner(class),
             cwd: PathBuf::from("/repo"),
             command: vec!["cargo".into(), "test".into()],
@@ -131,7 +154,7 @@ mod tests {
                 holders: vec![],
                 waiters: vec![waiter(1, Agent, 10, 1)],
                 dead: &[],
-                expected: vec![Admit(Ticket(1))],
+                expected: vec![Admit(Ticket(1), BudgetPoints(1))],
             },
             Case {
                 name: "a full budget admits no one",
@@ -147,7 +170,7 @@ mod tests {
                 holders: vec![],
                 waiters: vec![waiter(1, Agent, 10, 1), waiter(2, Person, 20, 1)],
                 dead: &[],
-                expected: vec![Admit(Ticket(2))],
+                expected: vec![Admit(Ticket(2), BudgetPoints(1))],
             },
             Case {
                 name: "agents keep first-come order by ticket, even after the clock stepped back",
@@ -155,7 +178,7 @@ mod tests {
                 holders: vec![],
                 waiters: vec![waiter(1, Agent, 20, 1), waiter(2, Agent, 10, 1)],
                 dead: &[],
-                expected: vec![Admit(Ticket(1))],
+                expected: vec![Admit(Ticket(1), BudgetPoints(1))],
             },
             Case {
                 name: "a large head blocks smaller jobs behind it",
@@ -171,7 +194,68 @@ mod tests {
                 holders: vec![],
                 waiters: vec![waiter(1, Agent, 10, 2)],
                 dead: &[],
-                expected: vec![Admit(Ticket(1))],
+                expected: vec![Admit(Ticket(1), BudgetPoints(2))],
+            },
+            Case {
+                name: "a cost above the budget takes the whole budget",
+                budget: 2,
+                holders: vec![],
+                waiters: vec![waiter(1, Agent, 10, 5)],
+                dead: &[],
+                expected: vec![Admit(Ticket(1), BudgetPoints(2))],
+            },
+            Case {
+                name: "a caller with a larger budget cannot admit past a live holder's smaller one",
+                budget: 8,
+                holders: vec![Holder {
+                    budget: BudgetPoints(1),
+                    ..holder(1, 1)
+                }],
+                waiters: vec![waiter(2, Agent, 10, 1)],
+                dead: &[],
+                expected: vec![],
+            },
+            Case {
+                name: "a live waiter's smaller budget bounds the pass too",
+                budget: 8,
+                holders: vec![holder(1, 1)],
+                waiters: vec![
+                    waiter(2, Agent, 10, 1),
+                    Waiter {
+                        budget: BudgetPoints(2),
+                        ..waiter(3, Agent, 20, 1)
+                    },
+                ],
+                dead: &[],
+                expected: vec![Admit(Ticket(2), BudgetPoints(1))],
+            },
+            Case {
+                name: "a cost above a smaller live budget takes that whole budget",
+                budget: 8,
+                holders: vec![],
+                waiters: vec![Waiter {
+                    budget: BudgetPoints(2),
+                    ..waiter(1, Agent, 10, 4)
+                }],
+                dead: &[],
+                expected: vec![Admit(Ticket(1), BudgetPoints(2))],
+            },
+            Case {
+                name: "the budget of a dead or kept record does not count",
+                budget: 2,
+                holders: vec![Holder {
+                    budget: BudgetPoints(1),
+                    ..holder(1, 1)
+                }],
+                waiters: vec![
+                    Waiter {
+                        budget: BudgetPoints(1),
+                        ..kept(2, 10, 2_000)
+                    },
+                    waiter(3, Agent, 20, 2),
+                ],
+                dead: &[1, 2],
+                expected: vec![Drop(Ticket(1)), Admit(Ticket(3), BudgetPoints(2))],
             },
             Case {
                 name: "heads are admitted in order while they fit",
@@ -184,7 +268,11 @@ mod tests {
                     waiter(4, Agent, 40, 1),
                 ],
                 dead: &[],
-                expected: vec![Admit(Ticket(1)), Admit(Ticket(2)), Admit(Ticket(3))],
+                expected: vec![
+                    Admit(Ticket(1), BudgetPoints(1)),
+                    Admit(Ticket(2), BudgetPoints(1)),
+                    Admit(Ticket(3), BudgetPoints(1)),
+                ],
             },
             Case {
                 name: "a dead holder is dropped and frees its points",
@@ -192,7 +280,7 @@ mod tests {
                 holders: vec![holder(1, 1)],
                 waiters: vec![waiter(2, Agent, 10, 1)],
                 dead: &[1],
-                expected: vec![Drop(Ticket(1)), Admit(Ticket(2))],
+                expected: vec![Drop(Ticket(1)), Admit(Ticket(2), BudgetPoints(1))],
             },
             Case {
                 name: "a dead waiter is dropped, never admitted",
@@ -200,7 +288,7 @@ mod tests {
                 holders: vec![],
                 waiters: vec![waiter(1, Person, 10, 1), waiter(2, Agent, 20, 1)],
                 dead: &[1],
-                expected: vec![Drop(Ticket(1)), Admit(Ticket(2))],
+                expected: vec![Drop(Ticket(1)), Admit(Ticket(2), BudgetPoints(1))],
             },
             Case {
                 name: "a kept record keeps its place without blocking the line",
@@ -208,7 +296,7 @@ mod tests {
                 holders: vec![],
                 waiters: vec![kept(1, 10, 2_000), waiter(2, Agent, 20, 1)],
                 dead: &[1],
-                expected: vec![Admit(Ticket(2))],
+                expected: vec![Admit(Ticket(2), BudgetPoints(1))],
             },
             Case {
                 name: "a kept record whose time ran out is dropped",
@@ -232,7 +320,7 @@ mod tests {
                 .map(Record::ticket)
                 .filter(|ticket| !case.dead.contains(&ticket.0))
                 .collect();
-            let decisions = admit(&records, &live, NOW, BudgetPoints(case.budget));
+            let decisions = admit(&records, &live, NOW, BudgetPoints(case.budget)).decisions;
             assert_eq!(decisions, case.expected, "{}", case.name);
         }
     }

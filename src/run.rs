@@ -15,7 +15,7 @@ use rustix::process::Signal;
 use crate::cli::RunRequest;
 use crate::model::BudgetPoints;
 use crate::observe::current_owner;
-use crate::queue::{Home, Place, Queue, Request, Turn};
+use crate::queue::{Home, Place, Queue, Request, Share, Turn};
 
 /// Marks a process that runs inside a held slot; its value is the ticket.
 const HELD: &str = "HOGTOP_HELD";
@@ -50,11 +50,9 @@ fn wrap(request: RunRequest) -> anyhow::Result<ExitCode> {
     let cores = thread::available_parallelism()
         .context("cannot count the cores")?
         .get() as u64;
-    let budget = budget(cores)?;
-    let points = BudgetPoints(request.cost.0.min(budget.0));
-    let queue = Queue::new(Home::locate()?, budget);
+    let queue = Queue::new(Home::locate()?, budget(cores)?);
     let queued = Request {
-        points,
+        points: request.cost,
         owner: current_owner(),
         cwd: std::env::current_dir().context("cannot read the current folder")?,
         command: request
@@ -63,11 +61,11 @@ fn wrap(request: RunRequest) -> anyhow::Result<ExitCode> {
             .map(|word| word.to_string_lossy().into_owned())
             .collect(),
     };
-    let Some(place) = wait(&queue, &queued, request.max_wait)? else {
+    let Some((place, share)) = wait(&queue, &queued, request.max_wait)? else {
         return Ok(ExitCode::from(EXIT_MAX_WAIT));
     };
 
-    let cpus = (cores * u64::from(points.0) / u64::from(budget.0)).max(1);
+    let cpus = (cores * u64::from(share.points.0) / u64::from(share.budget.0)).max(1);
     command
         .env(HELD, place.ticket.0.to_string())
         .env("HOGTOP_CPUS", cpus.to_string());
@@ -104,11 +102,14 @@ fn wait(
     queue: &Queue,
     request: &Request,
     max_wait: Option<Duration>,
-) -> anyhow::Result<Option<Place>> {
+) -> anyhow::Result<Option<(Place, Share)>> {
     let deadline = max_wait.map(|wait| Instant::now() + wait);
     let (mut place, mut turn) = queue.join(request)?;
     let mut pause = FIRST_POLL;
-    while turn == Turn::Waiting {
+    loop {
+        if let Turn::Admitted(share) = turn {
+            return Ok(Some((place, share)));
+        }
         let mut sleep = pause;
         if let Some(deadline) = deadline {
             let left = deadline.saturating_duration_since(Instant::now());
@@ -121,7 +122,6 @@ fn wait(
         pause = (pause * 2).min(LAST_POLL);
         turn = queue.poll(&mut place)?;
     }
-    Ok(Some(place))
 }
 
 static CHILD: AtomicI32 = AtomicI32::new(0);

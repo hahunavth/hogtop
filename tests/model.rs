@@ -31,6 +31,7 @@ fn a_kept_waiter_survives_its_record_file() {
         ticket: Ticket(7),
         pool: Pool("default".into()),
         points: BudgetPoints(2),
+        budget: BudgetPoints(4),
         owner: owner(Some(AgentKind::CursorAgent)),
         cwd: PathBuf::from("/repo/packages/app"),
         command: vec!["pnpm".into(), "test".into()],

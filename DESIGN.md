@@ -60,7 +60,7 @@ hogtop starts from the view. The first command needs no setup and shows every he
 Each guarantee has a test that runs in CI on macOS and Linux.
 
 - The view counts each process and each container once. It assigns each one to exactly one owner, or it marks the process or container as unowned.
-- The queue never admits more than its budget. The default budget is a quarter of the cores.
+- The queue never admits more than its budget. The default budget is a quarter of the cores, and `HOGTOP_BUDGET` sets another one. The budget belongs to the machine, so when callers set different budgets, the smallest one among the live callers applies.
 - A slot stays held until every process of the command has exited. The command's processes inherit the lock file, so the kernel frees the slot only after the last of them exits, including after a `kill -9`. heavy 0.1.2 fails this check. In a test on 2026-11-28, a killed wrapper freed its slot at once while the job kept running outside the cap.
 - A `hogtop` call inside a held slot runs at once, so a nested call never deadlocks.
 - A wait that reaches `--max-wait` exits with code 75 and keeps its place in the line for 10 minutes.
@@ -84,8 +84,9 @@ Snapshot    the Machine, the Docker engine (its socket and VM limits, or why
               it was not reached), every Workload, one share per agent session
               for its processes outside workloads, and one unowned share with
               no owner
-Holder      pool, budget points, Owner, label, since, liveness rule
-Waiter      ticket, pool, points, Owner, place in line, since
+Holder      ticket, pool, budget points, the caller's budget, Owner, label, since,
+              liveness rule
+Waiter      ticket, pool, points, the caller's budget, Owner, place in line, since
               (the Owner decides the class: person or agent)
 ```
 
@@ -121,6 +122,7 @@ hogtop uses the second shape, with one file per record.
 - A waiter polls the records. It starts at 20 ms and backs off to 250 ms.
 - A waiter that reaches `--max-wait` marks its record `kept_until = now + 10 min`, unlocks it, and exits with 75. A kept record is an unlocked file whose `kept_until` is still in the future. A later call with the same owner, folder, and command takes that record back, along with its place in the line. The caller does not pass a ticket.
 - A kept record holds no one up while its caller is away. Admission skips it, and it keeps only its ticket.
+- Each record stores the budget of its caller. A pass admits against the smallest budget among the live records and the caller, so a caller with a larger `HOGTOP_BUDGET` cannot admit past a smaller one. The default can differ between callers too, because the core count follows CPU affinity and cgroups.
 - A cost above the budget takes the whole budget. Otherwise the job could never be admitted, and it would block the line forever.
 - `HOGTOP_HELD` in the environment marks a nested call. A nested call runs at once and takes nothing.
 - The records live in `$HOGTOP_HOME`, or by default in a per-user folder on a local file system.

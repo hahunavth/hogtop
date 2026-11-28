@@ -218,6 +218,9 @@ pub struct Holder {
     pub ticket: Ticket,
     pub pool: Pool,
     pub points: BudgetPoints,
+    /// The budget of the caller. The queue admits against the smallest
+    /// budget among the live records.
+    pub budget: BudgetPoints,
     pub owner: Owner,
     pub label: Label,
     pub since: UnixMillis,
@@ -242,7 +245,11 @@ pub enum Liveness {
 pub struct Waiter {
     pub ticket: Ticket,
     pub pool: Pool,
+    /// The cost the caller asked for. A cost above the budget takes the whole budget.
     pub points: BudgetPoints,
+    /// The budget of the caller. The queue admits against the smallest
+    /// budget among the live records.
+    pub budget: BudgetPoints,
     pub owner: Owner,
     /// With the owner and the command, the cwd lets a later call take back a kept place.
     pub cwd: PathBuf,
