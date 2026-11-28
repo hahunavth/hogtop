@@ -117,7 +117,7 @@ const HOGTOP: &str = "hogtop";
 
 /// Whether this process is `hogtop -- <cmd>`: the file name of its `argv[0]`
 /// is `hogtop`, and `--` is among its arguments.
-pub fn queue_wrapper(process: &Proc) -> bool {
+pub fn is_queue_wrapper(process: &Proc) -> bool {
     process.invoked_as() == HOGTOP && process.args().any(|arg| arg == "--")
 }
 

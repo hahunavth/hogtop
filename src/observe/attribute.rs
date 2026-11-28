@@ -11,7 +11,7 @@ use crate::model::{
 
 use super::agents::agent_kind;
 use super::docker::Container;
-use super::heavy::{heavy_label, queue_wrapper};
+use super::heavy::{heavy_label, is_queue_wrapper};
 use super::process::Proc;
 use super::shims::shim_container;
 
@@ -65,11 +65,16 @@ impl ProcessTable {
             .any(|id| containers.contains(id))
     }
 
+    /// The process, then its ancestors up to but not including its agent.
+    fn below_agent<'a>(&'a self, process: &'a Proc) -> impl Iterator<Item = &'a Proc> {
+        self.lineage(process)
+            .take_while(|ancestor| agent_kind(ancestor).is_none())
+    }
+
     /// The topmost heavy command at or above the process and below its agent.
     /// An agent is never part of a workload.
     fn workload_root<'a>(&'a self, process: &'a Proc) -> Option<(&'a Proc, &'static str)> {
-        self.lineage(process)
-            .take_while(|ancestor| agent_kind(ancestor).is_none())
+        self.below_agent(process)
             .filter_map(|ancestor| heavy_label(ancestor).map(|label| (ancestor, label)))
             .last()
     }
@@ -78,10 +83,9 @@ impl ProcessTable {
     /// A nested call runs inside the outer call's slot, so the outer one is
     /// the call the queue holds.
     fn queue_wrapper(&self, process: &Proc) -> Option<Pid> {
-        self.lineage(process)
+        self.below_agent(process)
             .skip(1)
-            .take_while(|ancestor| agent_kind(ancestor).is_none())
-            .filter(|ancestor| queue_wrapper(ancestor))
+            .filter(|ancestor| is_queue_wrapper(ancestor))
             .last()
             .map(|wrapper| wrapper.pid)
     }
