@@ -33,19 +33,21 @@ pub struct Container {
 }
 
 /// Where to look for the engine's socket, in order: `DOCKER_HOST`, the current
-/// Docker context, then `/var/run/docker.sock`, which the Docker CLI's
-/// `default` context uses, then the sockets OrbStack and Docker Desktop keep
-/// in the home folder. An endpoint that is not a Unix socket (`tcp://`,
-/// `ssh://`) is skipped, because hogtop observes this machine.
+/// Docker context (`DOCKER_CONTEXT`, else `currentContext` in `config.json`),
+/// then `/var/run/docker.sock`, which the Docker CLI's `default` context uses,
+/// then the sockets OrbStack and Docker Desktop keep in the home folder. An
+/// endpoint that is not a Unix socket (`tcp://`, `ssh://`) is skipped, because
+/// hogtop observes this machine.
 pub fn socket_candidates(
     docker_host: Option<&str>,
+    docker_context: Option<&str>,
     docker_config: &Path,
     home: &Path,
 ) -> Vec<PathBuf> {
     let mut candidates: Vec<PathBuf> = docker_host
         .and_then(unix_path)
         .into_iter()
-        .chain(context_socket(docker_config))
+        .chain(context_socket(docker_context, docker_config))
         .collect();
     candidates.extend([
         PathBuf::from("/var/run/docker.sock"),
@@ -64,7 +66,13 @@ pub fn default_socket_candidates() -> Vec<PathBuf> {
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".docker"));
     let docker_host = std::env::var("DOCKER_HOST").ok();
-    socket_candidates(docker_host.as_deref(), &docker_config, &home)
+    let docker_context = std::env::var("DOCKER_CONTEXT").ok();
+    socket_candidates(
+        docker_host.as_deref(),
+        docker_context.as_deref(),
+        &docker_config,
+        &home,
+    )
 }
 
 /// The first candidate that accepts a connection by `deadline`. A socket file
@@ -96,9 +104,11 @@ fn unix_path(host: &str) -> Option<PathBuf> {
     host.strip_prefix("unix://").map(PathBuf::from)
 }
 
-/// The socket of `currentContext` in `config.json`, from the context's
-/// `meta.json`, which lives in a folder named by the SHA-256 of the context name.
-fn context_socket(docker_config: &Path) -> Option<PathBuf> {
+/// The socket of the current context, from the context's `meta.json`, which
+/// lives in a folder named by the SHA-256 of the context name. As in the
+/// Docker CLI, `DOCKER_CONTEXT` names the context before `currentContext` in
+/// `config.json` does.
+fn context_socket(docker_context: Option<&str>, docker_config: &Path) -> Option<PathBuf> {
     #[derive(Deserialize)]
     struct Config {
         #[serde(rename = "currentContext")]
@@ -115,9 +125,17 @@ fn context_socket(docker_config: &Path) -> Option<PathBuf> {
         host: Option<String>,
     }
 
-    let config: Config =
-        serde_json::from_slice(&std::fs::read(docker_config.join("config.json")).ok()?).ok()?;
-    let name = config.current_context.filter(|name| name != "default")?;
+    let current_context = || {
+        let config = std::fs::read(docker_config.join("config.json")).ok()?;
+        serde_json::from_slice::<Config>(&config)
+            .ok()?
+            .current_context
+    };
+    let name = docker_context
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .or_else(current_context)
+        .filter(|name| name != "default")?;
     let digest: String = Sha256::digest(name.as_bytes())
         .iter()
         .map(|byte| format!("{byte:02x}"))

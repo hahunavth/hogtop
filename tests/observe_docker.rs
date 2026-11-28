@@ -308,6 +308,7 @@ fn an_engine_that_is_not_there_is_an_error_not_a_panic() {
     );
 }
 
+/// Writes a context, and makes it `currentContext` in `config.json`.
 fn write_context(docker_config: &Path, name: &str, host: &str) {
     let digest: String = Sha256::digest(name.as_bytes())
         .iter()
@@ -333,8 +334,12 @@ fn the_socket_comes_from_docker_host_then_the_context_then_the_defaults() {
     let docker_config = home.path().join(".docker");
     write_context(&docker_config, "colima", "unix:///ctx/docker.sock");
 
-    let candidates =
-        socket_candidates(Some("unix:///env/docker.sock"), &docker_config, home.path());
+    let candidates = socket_candidates(
+        Some("unix:///env/docker.sock"),
+        None,
+        &docker_config,
+        home.path(),
+    );
     assert_eq!(
         candidates,
         vec![
@@ -348,12 +353,33 @@ fn the_socket_comes_from_docker_host_then_the_context_then_the_defaults() {
 }
 
 #[test]
+fn docker_context_names_the_context_before_the_config_does() {
+    let home = tempfile::tempdir().unwrap();
+    let docker_config = home.path().join(".docker");
+    write_context(&docker_config, "lima", "unix:///lima/docker.sock");
+    write_context(&docker_config, "colima", "unix:///colima/docker.sock");
+
+    let first = |context| socket_candidates(None, context, &docker_config, home.path())[0].clone();
+    assert_eq!(first(Some("lima")), PathBuf::from("/lima/docker.sock"));
+    assert_eq!(first(None), PathBuf::from("/colima/docker.sock"));
+    assert_eq!(
+        first(Some("default")),
+        PathBuf::from("/var/run/docker.sock")
+    );
+}
+
+#[test]
 fn endpoints_that_are_not_unix_sockets_are_skipped() {
     let home = tempfile::tempdir().unwrap();
     let docker_config = home.path().join(".docker");
     write_context(&docker_config, "remote", "ssh://builder");
 
-    let candidates = socket_candidates(Some("tcp://10.0.0.2:2375"), &docker_config, home.path());
+    let candidates = socket_candidates(
+        Some("tcp://10.0.0.2:2375"),
+        None,
+        &docker_config,
+        home.path(),
+    );
     assert_eq!(candidates[0], PathBuf::from("/var/run/docker.sock"));
     assert_eq!(candidates.len(), 3);
 }
@@ -363,7 +389,7 @@ fn the_default_context_and_a_missing_config_fall_through_to_the_defaults() {
     let home = tempfile::tempdir().unwrap();
     let docker_config = home.path().join(".docker");
     assert_eq!(
-        socket_candidates(None, &docker_config, home.path()).len(),
+        socket_candidates(None, None, &docker_config, home.path()).len(),
         3
     );
 
@@ -374,7 +400,7 @@ fn the_default_context_and_a_missing_config_fall_through_to_the_defaults() {
     )
     .unwrap();
     assert_eq!(
-        socket_candidates(None, &docker_config, home.path()).len(),
+        socket_candidates(None, None, &docker_config, home.path()).len(),
         3
     );
 }
