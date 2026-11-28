@@ -148,9 +148,8 @@ fn groups_come_in_order_and_unowned_is_the_last_row_of_the_table() {
         starts("claude 100  work/app-a"),
         starts("you"),
         starts("codex 200  app-b"),
-        starts("claude 500  app-c"),
         starts("compose stacks"),
-        starts("+2 quiet sessions"),
+        starts("+3 quiet sessions"),
         starts("unowned (600 processes)"),
         starts("QUEUE"),
     ];

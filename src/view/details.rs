@@ -63,7 +63,7 @@ pub fn details(view: &View, key: &RowKey, processes: &dyn Fn(&[Pid]) -> Vec<Proc
             })
             .unwrap_or_default(),
         RowKey::Quiet => vec![format!(
-            "sessions under {QUIET_CPU_PERCENT}% of one core whose workloads have no note"
+            "sessions, and the you group, under {QUIET_CPU_PERCENT}% of one core, with every workload under it"
         )],
         RowKey::Unowned => vec![
             "processes with no agent ancestor and in no heavy workload,".into(),

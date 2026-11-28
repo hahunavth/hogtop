@@ -11,8 +11,8 @@ use crate::model::{
 };
 use crate::queue::{Line, Reading, place_in_line};
 
-/// A session under this CPU, in percent of one core, with no note on any of
-/// its workloads, folds into the quiet row.
+/// A session, and the `you` group, under this CPU, in percent of one core,
+/// with every workload under it, folds into the quiet row.
 pub const QUIET_CPU_PERCENT: f32 = 1.0;
 
 /// A Compose stack under this CPU, in percent of one core, is idle.
@@ -425,8 +425,11 @@ pub fn build(inputs: &Inputs) -> View {
     let mut shown = Vec::new();
     let mut quiet: Option<Quiet> = None;
     for mut group in groups.into_values() {
-        let noted = group.workloads.iter().any(|work| !work.notes.is_empty());
-        if group.totals.cpu_percent < QUIET_CPU_PERCENT && !noted {
+        let workloads_quiet = group
+            .workloads
+            .iter()
+            .all(|work| work.totals.cpu_percent < QUIET_CPU_PERCENT);
+        if group.totals.cpu_percent < QUIET_CPU_PERCENT && workloads_quiet {
             let folded = quiet.get_or_insert(Quiet {
                 sessions: 0,
                 totals: Totals::default(),

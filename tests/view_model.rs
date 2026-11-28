@@ -39,10 +39,7 @@ fn a_session_row_carries_its_workloads_and_its_other_processes() {
 #[test]
 fn sessions_and_their_workloads_sort_by_cpu_or_by_memory() {
     let by_cpu = view(Sort::Cpu);
-    assert_eq!(
-        group_names(&by_cpu),
-        ["Claude 100", "you", "Codex 200", "Claude 500"]
-    );
+    assert_eq!(group_names(&by_cpu), ["Claude 100", "you", "Codex 200"]);
     let labels = |view: &View| -> Vec<String> {
         agent_group(view, 100)
             .workloads
@@ -54,25 +51,39 @@ fn sessions_and_their_workloads_sort_by_cpu_or_by_memory() {
     assert_eq!(by_cpu.stacks[0].project.0, "demo-db");
 
     let by_memory = view(Sort::Memory);
-    assert_eq!(
-        group_names(&by_memory),
-        ["you", "Claude 100", "Codex 200", "Claude 500"]
-    );
+    assert_eq!(group_names(&by_memory), ["you", "Claude 100", "Codex 200"]);
     assert_eq!(labels(&by_memory), ["tsc", "vitest"]);
 }
 
 #[test]
-fn sessions_under_one_percent_with_no_note_fold_into_one_quiet_row() {
+fn sessions_under_one_percent_fold_into_the_quiet_row_whatever_their_notes() {
     let view = view(Sort::Cpu);
     let quiet = view.quiet.expect("a quiet row");
-    assert_eq!(quiet.sessions, 2);
-    assert!((quiet.totals.cpu_percent - 0.7).abs() < 1e-4);
-    assert_eq!(quiet.totals.resident, Bytes(400 * MIB));
-    assert_eq!(quiet.totals.processes, 5);
+    assert_eq!(quiet.sessions, 3);
+    assert!((quiet.totals.cpu_percent - 1.1).abs() < 1e-4);
+    assert_eq!(quiet.totals.resident, Bytes(530 * MIB));
+    assert_eq!(quiet.totals.processes, 7);
     let shown = group_names(&view);
-    assert!(!shown.contains(&"Claude 300".into()) && !shown.contains(&"Opencode 400".into()));
-    // Claude 500 is under 1% too, but its pytest skipped the queue.
-    assert!(shown.contains(&"Claude 500".into()));
+    for name in ["Claude 300", "Opencode 400", "Claude 500"] {
+        assert!(!shown.contains(&name.into()), "{shown:?}");
+    }
+    // Claude 500's pytest skipped the queue, and that note no longer keeps it out.
+}
+
+#[test]
+fn the_you_group_folds_into_the_quiet_row_when_its_workloads_are_idle() {
+    let mut snapshot = snapshot();
+    for workload in &mut snapshot.workloads {
+        if workload.owner.agent.is_none() && matches!(&workload.kind, WorkloadKind::Command { .. })
+        {
+            workload.sample.cpu_percent = 0.2;
+        }
+    }
+    let view = view_of(&snapshot, line(), Sort::Cpu);
+    assert!(!group_names(&view).contains(&"you".into()));
+    let quiet = view.quiet.expect("a quiet row");
+    assert_eq!(quiet.sessions, 4);
+    assert!((quiet.totals.cpu_percent - 1.3).abs() < 1e-4);
 }
 
 #[test]
@@ -85,7 +96,7 @@ fn a_session_at_one_percent_is_not_quiet() {
         .unwrap();
     quiet.sample.cpu_percent = 1.0;
     let view = view_of(&snapshot, line(), Sort::Cpu);
-    assert_eq!(view.quiet.unwrap().sessions, 1);
+    assert_eq!(view.quiet.unwrap().sessions, 2);
     assert!(group_names(&view).contains(&"Claude 300".into()));
 }
 

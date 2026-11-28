@@ -224,7 +224,7 @@ q quit  ↑↓ select  enter details  s sort: cpu  ? help
 - **You.** Heavy workloads with no agent ancestor form a group named `you`. The person's other processes stay in `unowned`.
 - **Worktree names.** A worktree shows its folder name, or `parent/name` when another worktree on the screen has the same folder name. A workload in another worktree than its session's shows its own after a `·`.
 - **Compose stacks** are a group of their own, one row per project: the project and its worktree.
-- **Quiet sessions.** Every session under `QUIET_CPU_PERCENT` (1% of one core) whose workloads have no note folds into one `+N quiet sessions` row with their totals.
+- **Quiet sessions.** Every session, and the `you` group, folds into one `+N quiet sessions` row with its totals when its CPU and each of its workloads is under `QUIET_CPU_PERCENT` (1% of one core). A note does not keep an idle session out of the row.
 - **Unowned** is the last row of the table, with its process count. The CPU of the rows does not add up to the header's: on macOS the containers' CPU is also inside the Docker VM's process, so a sum counts it twice. Memory does not either: the header's used memory also holds the kernel and its caches, and on macOS the containers' memory is also inside the Docker VM's process.
 - **Sorting.** By CPU, or by resident memory after `s`.
 
