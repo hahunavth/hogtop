@@ -122,7 +122,8 @@ fn budget(cores: u64) -> anyhow::Result<BudgetPoints> {
 }
 
 fn wait(queue: &Queue, request: &Request, max_wait: Option<Duration>) -> anyhow::Result<Waited> {
-    let deadline = max_wait.map(|wait| Instant::now() + wait);
+    // A wait too long for the clock to reach waits forever.
+    let deadline = max_wait.and_then(|wait| Instant::now().checked_add(wait));
     let (mut place, mut turn) = queue.join(request)?;
     let mut pause = FIRST_POLL;
     loop {

@@ -48,6 +48,13 @@ fn max_wait_exits_75_and_a_later_call_keeps_its_place() {
 }
 
 #[test]
+fn a_max_wait_past_the_end_of_the_clock_waits_forever() {
+    let queue = TestQueue::new(1);
+    let ended = status(&mut queue.hogtop(&["--max-wait", &u64::MAX.to_string(), "--", "true"]));
+    assert_eq!(ended.code(), Some(0));
+}
+
+#[test]
 fn the_commands_exit_code_passes_through() {
     let queue = TestQueue::new(1);
     let cases: [(&[&str], i32); 2] = [(&["sh", "-c", "exit 3"], 3), (&["./no-such-program"], 127)];
