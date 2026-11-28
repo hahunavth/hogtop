@@ -77,12 +77,16 @@ fn wrap(request: RunRequest) -> anyhow::Result<ExitCode> {
     // until the last of them exits, even when this wrapper is killed.
     fcntl_setfd(&place.lock, FdFlags::empty()).context("cannot pass the lock on")?;
 
-    let code = match spawn_forwarding_signals(&mut command) {
-        Ok(child) => exit_code(wait_for(child)?),
-        Err(error) => not_started(&program, &error),
+    let status = match spawn_forwarding_signals(&mut command) {
+        Ok(child) => wait_for(child)?,
+        Err(error) => return Ok(not_started(&program, &error)),
     };
     drop(place);
-    Ok(code)
+    Ok(match (status.code(), status.signal()) {
+        (Some(code), _) => ExitCode::from(code as u8),
+        (None, Some(signal)) => die_by(signal),
+        (None, None) => ExitCode::from(EXIT_HOGTOP_FAILED),
+    })
 }
 
 /// `HOGTOP_BUDGET`, else a quarter of the cores and at least 1.
@@ -255,12 +259,25 @@ fn signal_set(signals: &[c_int]) -> libc::sigset_t {
     }
 }
 
-fn exit_code(status: ExitStatus) -> ExitCode {
-    match (status.code(), status.signal()) {
-        (Some(code), _) => ExitCode::from(code as u8),
-        (None, Some(signal)) => ExitCode::from(128 + signal as u8),
-        (None, None) => ExitCode::from(EXIT_HOGTOP_FAILED),
+/// Ends hogtop with the signal that ended the command, as `timeout` does. A
+/// shell that ran hogtop then sees the signal: a loop stops on Ctrl-C, and
+/// `$?` reads 128 plus the signal number. Returns that code only for a signal
+/// whose default action does not end a process.
+fn die_by(signal: c_int) -> ExitCode {
+    let no_core = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    let only = signal_set(&[signal]);
+    // SAFETY: plain calls on initialized values. No core file: the command
+    // crashed, not hogtop.
+    unsafe {
+        libc::setrlimit(libc::RLIMIT_CORE, &no_core);
+        libc::signal(signal, libc::SIG_DFL);
+        libc::pthread_sigmask(libc::SIG_UNBLOCK, &only, ptr::null_mut());
+        libc::raise(signal);
     }
+    ExitCode::from(128 + signal as u8)
 }
 
 /// The codes of `env` and `timeout`: 127 when the program is not found, 126

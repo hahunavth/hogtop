@@ -1,6 +1,6 @@
 mod queue_support;
 
-use std::os::unix::process::CommandExt;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::Output;
 
 use hogtop::model::Pid;
@@ -48,11 +48,7 @@ fn max_wait_exits_75_and_a_later_call_keeps_its_place() {
 #[test]
 fn the_commands_exit_code_passes_through() {
     let queue = TestQueue::new(1);
-    let cases: [(&[&str], i32); 3] = [
-        (&["sh", "-c", "exit 3"], 3),
-        (&["sh", "-c", "kill -TERM $$"], 128 + 15),
-        (&["./no-such-program"], 127),
-    ];
+    let cases: [(&[&str], i32); 2] = [(&["sh", "-c", "exit 3"], 3), (&["./no-such-program"], 127)];
     for (command, code) in cases {
         let mut args = vec!["--"];
         args.extend(command);
@@ -95,7 +91,7 @@ fn signals_to_the_wrapper_reach_the_command() {
 }
 
 #[test]
-fn a_command_ended_by_a_forwarded_signal_exits_128_plus_it() {
+fn a_command_ended_by_a_signal_ends_hogtop_with_that_signal() {
     let queue = TestQueue::new(1);
     let mut wrapper = queue
         .hogtop(&[
@@ -109,7 +105,16 @@ fn a_command_ended_by_a_forwarded_signal_exits_128_plus_it() {
         .expect("hogtop starts");
     queue.wait_for_file("ready");
     send(&wrapper, libc::SIGTERM);
-    assert_eq!(finish(&mut wrapper).code(), Some(128 + 15));
+    assert_eq!(finish(&mut wrapper).signal(), Some(libc::SIGTERM));
+
+    // A shell reads it as 128 plus the signal number.
+    let script = r#""$0" -- sh -c 'kill -TERM $$'; echo $?"#;
+    let printed = output(
+        queue
+            .command("sh")
+            .args(["-c", script, env!("CARGO_BIN_EXE_hogtop")]),
+    );
+    assert_eq!(stdout(&printed), "143");
 }
 
 const PRINT_WORKERS: &str =

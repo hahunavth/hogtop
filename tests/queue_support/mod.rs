@@ -45,9 +45,15 @@ impl TestQueue {
     /// `hogtop <args>` in the work folder, outside any held slot, with no
     /// worker variable from the environment of the test.
     pub fn hogtop(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_hogtop"));
+        let mut command = self.command(env!("CARGO_BIN_EXE_hogtop"));
+        command.args(args);
         command
-            .args(args)
+    }
+
+    /// `program` with the folder and environment of `hogtop`.
+    pub fn command(&self, program: &str) -> Command {
+        let mut command = Command::new(program);
+        command
             .current_dir(self.folder.path().join("work"))
             .env("HOGTOP_HOME", self.home())
             .env("HOGTOP_BUDGET", self.budget.to_string())
@@ -113,7 +119,7 @@ impl TestQueue {
     }
 }
 
-pub fn wait_until(what: &str, done: impl Fn() -> bool) {
+pub fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
     let start = Instant::now();
     while !done() {
         assert!(

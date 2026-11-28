@@ -1,9 +1,10 @@
 mod queue_support;
 
+use std::os::unix::process::ExitStatusExt;
 use std::thread;
 use std::time::Duration;
 
-use queue_support::{Terminal, TestQueue, finish, read, status};
+use queue_support::{Terminal, TestQueue, finish, read, status, wait_until};
 
 /// Counts the SIGINTs it receives until the file `stop` exists, then writes
 /// the count to `ints`. It counts in the handler and spins while it waits, so
@@ -54,4 +55,31 @@ fn ctrl_c_in_a_terminal_reaches_the_command_once() {
 
     assert_eq!(finish(&mut wrapper).code(), Some(0));
     assert_eq!(read(&queue.file("ints")), "1", "SIGINTs the command saw");
+}
+
+#[test]
+fn ctrl_c_stops_a_shell_loop_around_hogtop() {
+    let queue = TestQueue::new(1);
+    let mut terminal = Terminal::open();
+    let script = r#"for i in 1 2 3; do "$0" -- sh -c "touch ready.$i; exec sleep 30"; echo "$i" >> loop.log; done"#;
+    let mut shell =
+        terminal.spawn(
+            queue
+                .command("bash")
+                .args(["-c", script, env!("CARGO_BIN_EXE_hogtop")]),
+        );
+    queue.wait_for_file("ready.1");
+
+    terminal.press_ctrl_c();
+    let mut ended = None;
+    wait_until("the loop stops or goes on", || {
+        ended = shell.try_wait().expect("the shell can be waited for");
+        ended.is_some() || queue.file("ready.2").exists()
+    });
+    assert!(
+        !queue.file("ready.2").exists(),
+        "the loop went on after Ctrl-C"
+    );
+    assert_eq!(ended.and_then(|status| status.signal()), Some(libc::SIGINT));
+    assert_eq!(read(&queue.file("loop.log")), "");
 }

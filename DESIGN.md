@@ -128,8 +128,9 @@ hogtop uses the second shape, with one file per record.
 - The records live in `$HOGTOP_HOME`, or by default in a per-user folder on a local file system.
 - A ticket names one holder or waiter record and its file in `live/`. A waiter record also stores its folder and its command, so a later call can match a kept place.
 - A pool is a named budget. v0.1 has one pool, `default`.
-- `hogtop -- <command>` exits with the command's exit code, with 128 plus the signal number when a signal ended the command, with 75 when `--max-wait` ran out, and with 125 when hogtop itself failed. As with `env` and `timeout`, it exits with 127 when the command is not found and with 126 when the command cannot run.
-- The wrapper forwards SIGINT, SIGTERM, and SIGHUP to the command.
+- `hogtop -- <command>` exits with the command's exit code, with 75 when `--max-wait` ran out, and with 125 when hogtop itself failed. As with `env` and `timeout`, it exits with 127 when the command is not found and with 126 when the command cannot run.
+- When a signal ends the command, hogtop frees the slot and ends itself with the same signal, as `timeout` does. A shell then reads 128 plus the signal number, and a shell loop around hogtop stops on Ctrl-C, as it would around the command alone.
+- The wrapper forwards SIGINT, SIGTERM, and SIGHUP that were sent to hogtop alone. A terminal sends Ctrl-C to its whole foreground process group, so the command already has that one, and a second copy would read as "quit now" to Vitest, Playwright and Compose. Linux marks a signal from `kill()` in `si_code`. macOS does not, so there hogtop forwards SIGINT and SIGHUP only while the command is outside the terminal's foreground process group, and SIGTERM always.
 
 ## Observation
 
