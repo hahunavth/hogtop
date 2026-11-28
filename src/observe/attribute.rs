@@ -37,13 +37,13 @@ impl ProcessTable {
         (parent.pid != process.pid && parent.started_at <= process.started_at).then_some(parent)
     }
 
-    fn lineage<'a>(&'a self, process: &'a Proc) -> impl Iterator<Item = &'a Proc> {
+    fn self_and_ancestors<'a>(&'a self, process: &'a Proc) -> impl Iterator<Item = &'a Proc> {
         std::iter::successors(Some(process), |process| self.parent(process)).take(self.by_pid.len())
     }
 
     /// The session of the nearest agent at or above the process.
     pub fn agent_session(&self, process: &Proc) -> Option<AgentSession> {
-        self.lineage(process).find_map(|ancestor| {
+        self.self_and_ancestors(process).find_map(|ancestor| {
             agent_kind(ancestor).map(|kind| AgentSession {
                 pid: ancestor.pid,
                 started_at: ancestor.started_at,
@@ -53,14 +53,14 @@ impl ProcessTable {
     }
 
     fn in_container(&self, process: &Proc, containers: &HashSet<&str>) -> bool {
-        self.lineage(process)
+        self.self_and_ancestors(process)
             .skip(1)
             .filter_map(shim_container)
             .any(|id| containers.contains(id))
     }
 
     fn below_agent<'a>(&'a self, process: &'a Proc) -> impl Iterator<Item = &'a Proc> {
-        self.lineage(process)
+        self.self_and_ancestors(process)
             .take_while(|ancestor| agent_kind(ancestor).is_none())
     }
 
