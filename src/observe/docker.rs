@@ -2,9 +2,9 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use anyhow::Context;
+use anyhow::{Context, bail};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
@@ -293,20 +293,71 @@ pub fn parse_info(body: &[u8]) -> anyhow::Result<DockerVm> {
     })
 }
 
+/// How long the engine may take.
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    /// For one request, connect included.
+    pub request: Duration,
+    /// For one read: the info, the list, and every container's stats and inspect.
+    pub pass: Duration,
+    /// How long the reader leaves the engine alone after a read ran out of time.
+    pub backoff: Duration,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            request: Duration::from_secs(1),
+            pass: Duration::from_secs(3),
+            backoff: Duration::from_secs(30),
+        }
+    }
+}
+
 /// Reads the engine, keeping each container's CPU counter between reads.
 #[derive(Default)]
 pub struct DockerReader {
+    limits: Limits,
     previous: HashMap<ContainerId, CpuReading>,
     /// A container keeps its start time while it stays in the list and its
     /// CPU counter does not go down.
     started: HashMap<ContainerId, UnixMillis>,
+    /// After a read that ran out of time, the next read waits until then.
+    paused_until: Option<Instant>,
 }
 
 impl DockerReader {
-    /// The engine's VM limits and its running containers with their use.
+    pub fn new(limits: Limits) -> Self {
+        Self {
+            limits,
+            ..Self::default()
+        }
+    }
+
+    /// The engine's VM limits and its running containers with their use. A
+    /// read that runs out of time pauses reads for [`Limits::backoff`], so a
+    /// frozen engine costs one bounded wait, not one on every tick.
     pub fn read(&mut self, socket: &Path) -> anyhow::Result<(DockerVm, Vec<Container>)> {
-        let vm = parse_info(&http::get(socket, "/info")?)?;
-        let mut containers = parse_containers(&http::get(socket, "/containers/json")?)?;
+        let now = Instant::now();
+        if let Some(until) = self.paused_until.filter(|until| now < *until) {
+            bail!(
+                "the engine did not answer in time; next try in {} s",
+                (until - now).as_secs() + 1
+            );
+        }
+        let result = self.pass(socket, now + self.limits.pass);
+        self.paused_until = match &result {
+            Err(error) if http::timed_out(error) => Some(Instant::now() + self.limits.backoff),
+            _ => None,
+        };
+        result
+    }
+
+    fn pass(&mut self, socket: &Path, end: Instant) -> anyhow::Result<(DockerVm, Vec<Container>)> {
+        let request = self.limits.request;
+        let get = |path: &str| http::get(socket, path, end.min(Instant::now() + request));
+        let vm = parse_info(&get("/info")?)?;
+        let mut containers = parse_containers(&get("/containers/json")?)?;
         let mut seen = HashMap::new();
         let mut started = HashMap::new();
         for container in &mut containers {
@@ -315,9 +366,7 @@ impl DockerReader {
                 container.id.0
             );
             // A container that stopped between the list and its stats has no use to count.
-            let stats = http::get(socket, &path)
-                .and_then(|body| parse_stats(&body))
-                .ok();
+            let stats = unless_timed_out(get(&path).and_then(|body| parse_stats(&body)))?;
             // A CPU counter that went down belongs to a new run: the container restarted.
             let before = self.previous.get(&container.id).copied();
             let restarted = before
@@ -325,9 +374,10 @@ impl DockerReader {
                 .is_some_and(|(before, stats)| stats.cpu.total < before.total);
             let start = match self.started.get(&container.id) {
                 Some(start) if !restarted => Some(*start),
-                _ => http::get(socket, &format!("/containers/{}/json", container.id.0))
-                    .and_then(|body| parse_started_at(&body))
-                    .ok(),
+                _ => unless_timed_out(
+                    get(&format!("/containers/{}/json", container.id.0))
+                        .and_then(|body| parse_started_at(&body)),
+                )?,
             };
             if let Some(start) = start {
                 container.started_at = start;
@@ -346,5 +396,14 @@ impl DockerReader {
         self.previous = seen;
         self.started = started;
         Ok((vm, containers))
+    }
+}
+
+/// `None` for a failed request, unless it ran out of time: then the whole read fails.
+fn unless_timed_out<T>(result: anyhow::Result<T>) -> anyhow::Result<Option<T>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if http::timed_out(&error) => Err(error),
+        Err(_) => Ok(None),
     }
 }

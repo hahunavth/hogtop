@@ -3,17 +3,17 @@
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
+use std::sync::{Arc, mpsc};
+use std::time::{Duration, Instant};
 
 use hogtop::model::{
     Bytes, ComposeProject, ContainerId, DockerVm, Label, Member, Owner, UnixMillis, Worktree,
 };
-use hogtop::observe::http::parse_response;
+use hogtop::observe::http::{self, parse_response};
 use hogtop::observe::{
-    CpuReading, DockerReader, ProcessTable, attribute, cpu_percent, find_socket, parse_containers,
-    parse_stats, socket_candidates,
+    CpuReading, DockerReader, Limits, ProcessTable, attribute, cpu_percent, find_socket,
+    parse_containers, parse_stats, socket_candidates,
 };
 use sha2::{Digest, Sha256};
 
@@ -379,4 +379,113 @@ fn the_first_candidate_that_exists_wins() {
     std::fs::write(&candidates[1], "").unwrap();
     std::fs::write(&candidates[2], "").unwrap();
     assert_eq!(find_socket(&candidates), Ok(candidates[1].clone()));
+}
+
+/// Reads each request, then answers with `response` one byte at a time,
+/// 20 ms apart: a whole, valid answer that takes seconds to arrive.
+fn trickling_engine(folder: &Path, response: &'static [u8]) -> PathBuf {
+    let socket = folder.join("slow.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            std::thread::spawn(move || {
+                let mut request_line = String::new();
+                BufReader::new(&stream)
+                    .read_line(&mut request_line)
+                    .unwrap();
+                for byte in response {
+                    if stream.write_all(&[*byte]).is_err() {
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            });
+        }
+    });
+    socket
+}
+
+#[test]
+fn a_request_ends_at_its_deadline_however_the_bytes_trickle() {
+    let folder = tempfile::tempdir().unwrap();
+    let socket = trickling_engine(folder.path(), INFO_HTTP);
+
+    let error = http::get(
+        &socket,
+        "/info",
+        Instant::now() + Duration::from_millis(200),
+    )
+    .unwrap_err();
+    assert!(http::timed_out(&error), "{error:#}");
+}
+
+/// Accepts connections and reads their request line, then never answers.
+/// Sends each request's path, so a test can see what reached the engine.
+fn frozen_engine(folder: &Path) -> (PathBuf, mpsc::Receiver<String>) {
+    let socket = folder.join("frozen.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let (sender, paths) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut open = Vec::new();
+        for stream in listener.incoming() {
+            let stream = stream.unwrap();
+            let mut request_line = String::new();
+            BufReader::new(&stream)
+                .read_line(&mut request_line)
+                .unwrap();
+            let path = request_line.split(' ').nth(1).unwrap_or_default();
+            sender.send(path.to_owned()).unwrap();
+            open.push(stream);
+        }
+    });
+    (socket, paths)
+}
+
+#[test]
+fn a_frozen_engine_costs_one_read_then_the_reader_backs_off() {
+    let folder = tempfile::tempdir().unwrap();
+    let (socket, paths) = frozen_engine(folder.path());
+    let mut reader = DockerReader::new(Limits {
+        request: Duration::from_millis(100),
+        pass: Duration::from_millis(300),
+        backoff: Duration::from_secs(3_600),
+    });
+
+    assert!(reader.read(&socket).is_err());
+    let paused = reader.read(&socket).unwrap_err();
+    assert!(format!("{paused:#}").contains("next try in"), "{paused:#}");
+
+    // The engine handles connections in order, so once it reports this
+    // marker it has reported every request the reader sent.
+    let mut marker = std::os::unix::net::UnixStream::connect(&socket).unwrap();
+    marker.write_all(b"GET /marker HTTP/1.1\r\n\r\n").unwrap();
+    let reached: Vec<String> = paths.iter().take_while(|path| path != "/marker").collect();
+    assert_eq!(reached, ["/info"]);
+}
+
+#[test]
+fn a_read_ends_when_its_budget_is_spent_though_each_request_is_in_time() {
+    let folder = tempfile::tempdir().unwrap();
+    let socket = engine(folder.path(), |path| {
+        if path == "/info" {
+            INFO_HTTP.to_vec()
+        } else if path == "/containers/json" {
+            CONTAINERS_HTTP.to_vec()
+        } else if path.contains("/stats?") {
+            std::thread::sleep(Duration::from_millis(150));
+            json(STATS_JSON)
+        } else {
+            json(br#"{"State":{"StartedAt":"2026-11-28T08:00:00Z"}}"#)
+        }
+    });
+    // Four containers at 150 ms each fit the request limit, not the budget.
+    let mut reader = DockerReader::new(Limits {
+        request: Duration::from_secs(1),
+        pass: Duration::from_millis(300),
+        backoff: Duration::from_secs(3_600),
+    });
+
+    let error = reader.read(&socket).unwrap_err();
+    assert!(http::timed_out(&error), "{error:#}");
 }

@@ -1,30 +1,59 @@
 //! A minimal HTTP/1.1 client for the Docker Engine's Unix socket: one GET per
 //! connection, `Connection: close`, so the response ends at end of stream.
 
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::time::Duration;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail, ensure};
 
-/// A stuck engine must not stall the sample.
-const TIMEOUT: Duration = Duration::from_secs(2);
+/// The longest a connect may take, within the request's deadline.
+pub const CONNECT_TIMEOUT: Duration = Duration::from_millis(250);
 
-/// GETs `path` and returns the body of a 2xx response.
-pub fn get(socket: &Path, path: &str) -> anyhow::Result<Vec<u8>> {
-    let mut stream = UnixStream::connect(socket)
-        .with_context(|| format!("connecting to {}", socket.display()))?;
-    stream.set_read_timeout(Some(TIMEOUT))?;
-    stream.set_write_timeout(Some(TIMEOUT))?;
+/// The engine did not answer by the deadline.
+#[derive(Debug)]
+pub struct TimedOut;
+
+impl std::fmt::Display for TimedOut {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("no answer in time")
+    }
+}
+
+impl std::error::Error for TimedOut {}
+
+/// Whether the error, or one of its causes, is [`TimedOut`].
+pub fn timed_out(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| cause.is::<TimedOut>())
+}
+
+/// GETs `path` and returns the body of a 2xx response. The whole request,
+/// connect included, ends by `deadline`, however slowly the bytes come.
+pub fn get(socket: &Path, path: &str, deadline: Instant) -> anyhow::Result<Vec<u8>> {
+    let mut stream = connect(socket, deadline.min(Instant::now() + CONNECT_TIMEOUT))?;
+    stream.set_write_timeout(Some(left(deadline)?))?;
     write!(
         stream,
         "GET {path} HTTP/1.1\r\nHost: docker\r\nConnection: close\r\n\r\n"
     )?;
     let mut raw = Vec::new();
-    stream
-        .read_to_end(&mut raw)
-        .with_context(|| format!("reading GET {path}"))?;
+    let mut buffer = [0; 16 * 1024];
+    loop {
+        // macOS refuses the option once the engine has closed its end; the
+        // read then cannot block, so it goes ahead without it.
+        let _ = stream.set_read_timeout(Some(left(deadline)?));
+        match stream.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => raw.extend_from_slice(&buffer[..read]),
+            Err(error) if error.kind() == ErrorKind::Interrupted => {}
+            Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                return Err(TimedOut).with_context(|| format!("reading GET {path}"));
+            }
+            Err(error) => return Err(error).with_context(|| format!("reading GET {path}")),
+        }
+    }
     let response = parse_response(&raw).with_context(|| format!("GET {path}"))?;
     ensure!(
         (200..300).contains(&response.status),
@@ -33,6 +62,30 @@ pub fn get(socket: &Path, path: &str) -> anyhow::Result<Vec<u8>> {
         String::from_utf8_lossy(&response.body).trim()
     );
     Ok(response.body)
+}
+
+/// Connects, or gives up at `deadline`. std has no connect timeout for Unix
+/// sockets, so a thread connects while this one waits; when it gives up, the
+/// thread ends with the connect and drops the stream.
+pub fn connect(socket: &Path, deadline: Instant) -> anyhow::Result<UnixStream> {
+    let (sender, receiver) = mpsc::channel();
+    let target = socket.to_path_buf();
+    std::thread::spawn(move || {
+        let _ = sender.send(UnixStream::connect(target));
+    });
+    let connected = match receiver.recv_timeout(left(deadline)?) {
+        Ok(result) => result.map_err(anyhow::Error::from),
+        Err(_) => Err(TimedOut.into()),
+    };
+    connected.with_context(|| format!("connecting to {}", socket.display()))
+}
+
+/// The time until `deadline`, or [`TimedOut`] once it has passed.
+fn left(deadline: Instant) -> Result<Duration, TimedOut> {
+    deadline
+        .checked_duration_since(Instant::now())
+        .filter(|left| !left.is_zero())
+        .ok_or(TimedOut)
 }
 
 #[derive(Debug, PartialEq, Eq)]
