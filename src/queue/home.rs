@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 use std::ffi::CString;
 use std::fs::{self, DirBuilder, File, OpenOptions};
-use std::io::{ErrorKind, Write};
+use std::io::{BufReader, ErrorKind, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
@@ -188,7 +188,7 @@ fn file_kind(path: &Path) -> Option<FileKind> {
 fn read_record(path: &Path, ticket: Ticket) -> anyhow::Result<(Record, bool)> {
     let file = File::open(path)?;
     let locked = flock(&file, FlockOperation::NonBlockingLockExclusive).is_err();
-    let record: Record = serde_json::from_reader(&file).context("not a record")?;
+    let record: Record = serde_json::from_reader(BufReader::new(&file)).context("not a record")?;
     if record.ticket() != ticket {
         bail!("it holds the record of ticket {}", record.ticket().0);
     }
