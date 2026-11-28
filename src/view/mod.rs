@@ -14,7 +14,7 @@ use anyhow::bail;
 use crate::cli::Format;
 use crate::model::{Pid, Snapshot};
 use crate::observe::{self, Observer, Proc, SAMPLE_WINDOW};
-use crate::queue::{self, Line};
+use crate::queue::{self, Line, Reading};
 use model::{Inputs, Sort, StackCpu, View, build, default_budget};
 use text::{Screen, Tone, screen};
 
@@ -88,7 +88,7 @@ struct Sampler {
     /// Set in the live view, which samples again on each tick.
     observer: Option<Observer>,
     snapshot: Snapshot,
-    queue: Result<Line, String>,
+    queue: Result<Reading, String>,
     load_1m: f64,
     stack_cpu: StackCpu,
 }
@@ -97,7 +97,7 @@ impl Sampler {
     fn new(snapshot: Snapshot) -> Self {
         let mut sampler = Self {
             observer: None,
-            queue: Ok(Line::default()),
+            queue: Ok(Reading::Line(Line::default())),
             load_1m: 0.0,
             stack_cpu: StackCpu::default(),
             snapshot,

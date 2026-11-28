@@ -219,7 +219,7 @@ next     you      app-e             pnpm build            1      8s
 q quit  ↑↓ select  enter details  s sort: cpu  ? help
 ```
 
-- **Header.** Line 1 has the core count, the 1-minute load average, the CPU of the whole machine, and memory and swap, used of total. The CPU comes from the machine's global CPU use over the sample window, not from the rows. Line 2 has the Docker engine, named from its socket's path, and its container count, or why it was not reached. Then the queue: points held of the budget, and how many callers wait. The budget is the smallest among the live records and this shell's own.
+- **Header.** Line 1 has the core count, the 1-minute load average, the CPU of the whole machine, and memory and swap, used of total. The CPU comes from the machine's global CPU use over the sample window, not from the rows. Line 2 has the Docker engine, named from its socket's path, and its container count, or why it was not reached. Then the queue: points held of the budget, and how many callers wait, or `busy` when another process held the lock. The budget is the smallest among the live records and this shell's own.
 - **Sessions.** One row per agent session: kind, pid, and worktree, with the session's totals. Its heavy workloads are indented below it, each with its process count, then one `other processes (N)` row for the rest of its processes. Sessions are sorted, and so are the workloads inside a session.
 - **You.** Heavy workloads with no agent ancestor form a group named `you`. The person's other processes stay in `unowned`.
 - **Worktree names.** A worktree shows its folder name, or `parent/name` when another worktree on the screen has the same folder name. A workload in another worktree than its session's shows its own after a `·`.
@@ -247,7 +247,7 @@ The NOTE column holds words, never symbols, so it needs no legend. A row with se
 
 Holders come first as `running`, then waiters in the order admission takes them, person before agent and then by ticket, the first one as `next`, then kept places as `kept`, with the time left before each expires. The columns are the state, `you` or the agent's kind, the worktree, the command (a holder's record keeps only the tool's name), the points, and the time waited or run. The panel is hidden when nothing is held, waiting or kept.
 
-The view only reads the queue. `queue::read_line` takes `state.lock` shared, only while it reads the records, so no pass runs meanwhile, and it writes no file. Dead and damaged records stay for the next pass to remove, and a queue folder that no call has made is not created.
+The view only reads the queue. `queue::read_line` takes `state.lock` shared, only while it reads the records, so no pass runs meanwhile, and it writes no file. The lock is tried without blocking, three times with 5 ms pauses, so a held lock costs one tick nothing: the queue is left unread and the header says `queue: busy`. Before reading, the view makes the same folder checks a pass makes, which only read: not a symbolic link, owned by this user, on a local file system. Dead and damaged records stay for the next pass to remove, and a queue folder that no call has made is not created.
 
 ### Keys
 
@@ -276,7 +276,7 @@ The live view samples with `observe::Observer` once a second. The first sample w
 | `at_unix_ms` | When the sample was taken. |
 | `machine` | `cores`, `load_1m`, `cpu_percent_of_machine`, `memory_used_bytes`, `memory_total_bytes`, `swap_used_bytes`, `swap_total_bytes`. |
 | `docker` | `reached`. When true, `engine`, `socket` and `containers`; when false, `reason`. |
-| `queue` | `read`. When true, `used_points`, `budget_points`, `waiting` and `rows`; when false, `reason`. |
+| `queue` | `read`. When true, `used_points`, `budget_points`, `waiting` and `rows`; when false, `reason`, and `busy` (true when another process held `state.lock`). |
 | `queue.rows[]` | `state` (`running`, `next`, `waiting`, `kept`), `ticket`, `class` (`person`, `agent`), `agent_kind`, `worktree`, `worktree_name`, `command`, `cwd` (null for a holder), `points`, `since_unix_ms`, `elapsed_seconds` (waited or run), `kept_until_unix_ms`. |
 | `sessions[]` | The rows of the session tree, sorted by CPU, quiet sessions left out. `kind` (an agent kind, or `you`), `pid` (null for `you`), `worktree`, `worktree_name`, `cpu_percent`, `resident_bytes`, `processes`, `workloads`, and `other` (`cpu_percent`, `resident_bytes`, `processes`, or null). |
 | `sessions[].workloads[]` | `label`, `worktree`, `worktree_name`, `cpu_percent`, `resident_bytes`, `processes`, `age_seconds`, `notes`, `via_pid`, `holder` (`ticket`, `points`, `held_since_unix_ms`, or null), `pids`. |

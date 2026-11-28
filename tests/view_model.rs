@@ -1,7 +1,7 @@
 mod view_support;
 
 use hogtop::model::{AgentKind, Bytes, Pid, Ticket, UnixMillis, WorkloadKind};
-use hogtop::queue::Line;
+use hogtop::queue::{Line, Reading};
 use hogtop::view::model::{
     Holding, Inputs, Note, QueueState, QueueSummary, Sort, StackCpu, View, Who, build,
 };
@@ -175,7 +175,7 @@ fn with_demo_cpu(cpu_percent: f32) -> hogtop::model::Snapshot {
 fn demo_notes(snapshot: &hogtop::model::Snapshot, stack_cpu: &StackCpu) -> Vec<Note> {
     let view = build(&Inputs {
         snapshot,
-        queue: &Ok(Line::default()),
+        queue: &Ok(Reading::Line(Line::default())),
         now: NOW,
         load_1m: 1.0,
         budget: 2,
@@ -297,6 +297,26 @@ fn the_queue_lists_holders_then_the_person_then_agents_by_ticket_then_kept_place
 fn an_empty_queue_has_no_rows() {
     let view = view_of(&snapshot(), Line::default(), Sort::Cpu);
     assert!(view.queue.is_empty());
+}
+
+#[test]
+fn a_busy_queue_has_no_rows_and_the_header_says_busy() {
+    let view = build(&Inputs {
+        snapshot: &snapshot(),
+        queue: &Ok(Reading::Busy),
+        now: NOW,
+        load_1m: 1.0,
+        budget: 2,
+        sort: Sort::Cpu,
+        stack_cpu: &StackCpu::default(),
+    });
+    assert!(view.queue.is_empty());
+    assert_eq!(view.header.queue, QueueSummary::Busy);
+    assert!(
+        view.groups
+            .iter()
+            .all(|group| group.workloads.iter().all(|work| work.holder.is_none()))
+    );
 }
 
 #[test]

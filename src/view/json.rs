@@ -56,8 +56,14 @@ pub fn document(view: &View) -> String {
                 waiting: *waiting,
                 rows: view.queue.iter().map(|row| queue_row(view, row)).collect(),
             },
+            QueueSummary::Busy => QueueDoc::NotRead {
+                read: false,
+                busy: true,
+                reason: "another process holds state.lock".into(),
+            },
             QueueSummary::NotRead { reason } => QueueDoc::NotRead {
                 read: false,
+                busy: false,
                 reason: reason.clone(),
             },
         },
@@ -135,6 +141,7 @@ enum QueueDoc {
     },
     NotRead {
         read: bool,
+        busy: bool,
         reason: String,
     },
 }

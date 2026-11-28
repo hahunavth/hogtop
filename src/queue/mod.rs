@@ -30,11 +30,21 @@ pub struct Line {
     pub kept: Vec<Waiter>,
 }
 
+/// What one read of the queue found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Reading {
+    Line(Line),
+    /// Another process held `state.lock` for the whole read.
+    Busy,
+}
+
 /// Reads the line without writing any file. `state.lock` is held, shared,
-/// only while the records are read.
-pub fn read_line(now: UnixMillis) -> anyhow::Result<Line> {
-    let Some(snapshot) = home::peek()? else {
-        return Ok(Line::default());
+/// only while the records are read, and never for long enough to wait on it.
+pub fn read_line(now: UnixMillis) -> anyhow::Result<Reading> {
+    let snapshot = match home::peek()? {
+        home::Peek::Nothing => return Ok(Reading::Line(Line::default())),
+        home::Peek::Busy => return Ok(Reading::Busy),
+        home::Peek::Records(snapshot) => snapshot,
     };
     let live = live_set(&snapshot);
     let mut line = Line::default();
@@ -49,7 +59,7 @@ pub fn read_line(now: UnixMillis) -> anyhow::Result<Line> {
             Record::Holder(_) => {}
         }
     }
-    Ok(line)
+    Ok(Reading::Line(line))
 }
 
 /// The order of the line: a person's commands before an agent's, then

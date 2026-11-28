@@ -8,7 +8,7 @@ use hogtop::model::{
     Snapshot, Ticket, UnixMillis, UnownedShare, Usage, WaitState, Waiter, Workload, WorkloadKind,
     Worktree,
 };
-use hogtop::queue::Line;
+use hogtop::queue::{Line, Reading};
 use hogtop::view::model::{Inputs, Sort, StackCpu, View, build};
 
 pub const NOW: UnixMillis = UnixMillis(1_800_000_000_000);
@@ -263,7 +263,7 @@ pub fn view_of(snapshot: &Snapshot, line: Line, sort: Sort) -> View {
     stack_cpu.record(snapshot);
     build(&Inputs {
         snapshot,
-        queue: &Ok(line),
+        queue: &Ok(Reading::Line(line)),
         now: NOW,
         load_1m: 12.5,
         budget: 2,

@@ -9,7 +9,7 @@ use crate::model::{
     AgentKind, AgentSession, Bytes, ComposeProject, Cores, DockerReach, Label, Member, Pid, Sample,
     Snapshot, Ticket, UnixMillis, Usage, WaitState, Waiter, WorkloadKind, Worktree,
 };
-use crate::queue::{Line, place_in_line};
+use crate::queue::{Line, Reading, place_in_line};
 
 /// A session under this CPU, in percent of one core, with no note on any of
 /// its workloads, folds into the quiet row.
@@ -42,7 +42,7 @@ impl Sort {
 pub struct Inputs<'a> {
     pub snapshot: &'a Snapshot,
     /// The queue's line, or why it could not be read.
-    pub queue: &'a Result<Line, String>,
+    pub queue: &'a Result<Reading, String>,
     pub now: UnixMillis,
     pub load_1m: f64,
     /// The budget a call from this shell would bring.
@@ -96,6 +96,8 @@ pub enum QueueSummary {
         budget: u32,
         waiting: usize,
     },
+    /// Another process held `state.lock` throughout the read.
+    Busy,
     NotRead {
         reason: String,
     },
@@ -308,10 +310,10 @@ pub fn build(inputs: &Inputs) -> View {
     } = *inputs;
     let cores = snapshot.machine.cores.performance + snapshot.machine.cores.efficiency;
     let workers_above = default_budget(snapshot.machine.cores);
-    let holders: HashMap<Pid, Holding> = queue
-        .as_ref()
-        .map(|line| {
-            line.holders
+    let (holders, queue_rows, queue_summary) = match queue {
+        Ok(Reading::Line(line)) => {
+            let holders = line
+                .holders
                 .iter()
                 .map(|holder| {
                     let holding = Holding {
@@ -321,9 +323,19 @@ pub fn build(inputs: &Inputs) -> View {
                     };
                     (holder.pid, holding)
                 })
-                .collect()
-        })
-        .unwrap_or_default();
+                .collect();
+            let (rows, summary) = queue_view(line, now, inputs.budget);
+            (holders, rows, summary)
+        }
+        Ok(Reading::Busy) => (HashMap::new(), Vec::new(), QueueSummary::Busy),
+        Err(reason) => (
+            HashMap::new(),
+            Vec::new(),
+            QueueSummary::NotRead {
+                reason: reason.clone(),
+            },
+        ),
+    };
 
     let mut groups: BTreeMap<Option<Pid>, Group> = BTreeMap::new();
     for share in &snapshot.sessions {
@@ -435,16 +447,6 @@ pub fn build(inputs: &Inputs) -> View {
         .chain(&snapshot.unowned.members)
         .filter(|member| matches!(member, Member::Container(_)))
         .count();
-
-    let (queue_rows, queue_summary) = match queue {
-        Ok(line) => queue_view(line, now, inputs.budget),
-        Err(reason) => (
-            Vec::new(),
-            QueueSummary::NotRead {
-                reason: reason.clone(),
-            },
-        ),
-    };
 
     let mut view = View {
         at: snapshot.at,

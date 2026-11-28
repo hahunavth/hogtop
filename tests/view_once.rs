@@ -89,6 +89,47 @@ fn once_is_quick_when_the_docker_socket_is_missing() {
 }
 
 #[test]
+fn a_held_queue_lock_leaves_the_view_running_and_says_busy() {
+    let queue = TestQueue::new(1);
+    assert_eq!(
+        output(&mut queue.hogtop(&["--", "true"])).status.code(),
+        Some(0)
+    );
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(queue.home().join("state.lock"))
+        .expect("state.lock");
+    // SAFETY: flock only reads the descriptor.
+    assert_eq!(
+        unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&lock), libc::LOCK_EX) },
+        0
+    );
+
+    let text = stdout(&once(&queue, &["--once"]));
+    assert!(text.contains("queue: busy"), "{text}");
+    let document = json(&queue);
+    assert_eq!(document["queue"]["read"], false);
+    assert_eq!(document["queue"]["busy"], true);
+    assert!(document["queue"]["rows"].is_null());
+}
+
+#[test]
+fn once_refuses_a_queue_folder_that_is_a_symbolic_link() {
+    let queue = TestQueue::new(1);
+    let target = queue.file("other-home");
+    std::fs::create_dir_all(target.join("live")).unwrap();
+    std::fs::write(target.join("state.lock"), "").unwrap();
+    std::os::unix::fs::symlink(&target, queue.home()).unwrap();
+
+    let text = stdout(&once(&queue, &["--once"]));
+    assert!(text.contains("queue: not read"), "{text}");
+    let document = json(&queue);
+    let reason = document["queue"]["reason"].as_str().unwrap();
+    assert!(reason.contains("symbolic link"), "{reason}");
+}
+
+#[test]
 fn once_shows_the_queue_and_changes_no_file_in_it() {
     let queue = TestQueue::new(1);
     let mut holder = queue.blocker("a").spawn().expect("hogtop starts");

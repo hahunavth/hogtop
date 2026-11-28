@@ -5,9 +5,12 @@ use std::io::{BufReader, ErrorKind, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::Duration;
 
 use anyhow::{Context, bail};
 use rustix::fs::{FlockOperation, flock, fsync};
+use rustix::io::Errno;
 
 use crate::model::Ticket;
 
@@ -120,18 +123,61 @@ impl Locked<'_> {
     }
 }
 
+/// What one read of the queue found.
+pub enum Peek {
+    /// No pass has run yet: there is no queue folder or no `state.lock`.
+    Nothing,
+    /// Another process held `state.lock` for the whole read.
+    Busy,
+    Records(Snapshot),
+}
+
 /// Reads the records under a shared lock on `state.lock`, so no pass runs
 /// meanwhile, and changes no file: a damaged record or a temporary file stays
-/// for the next pass to remove. `None` when no pass has run yet.
-pub fn peek() -> anyhow::Result<Option<Snapshot>> {
+/// for the next pass to remove. The lock is tried without blocking, so a view
+/// never waits on a pass.
+pub fn peek() -> anyhow::Result<Peek> {
     let root = root();
+    match fs::symlink_metadata(&root) {
+        Ok(found) => check_own_folder(&root, &found)?,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Peek::Nothing),
+        Err(error) => {
+            return Err(error).with_context(|| format!("cannot read {}", root.display()));
+        }
+    }
+    refuse_network_file_system(&root)?;
     let lock = match File::open(root.join("state.lock")) {
         Ok(lock) => lock,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Peek::Nothing),
         Err(error) => return Err(error).context("cannot open state.lock"),
     };
-    flock(&lock, FlockOperation::LockShared).context("cannot lock state.lock")?;
-    read_live(&root.join("live"), Tidy::Leave).map(Some)
+    if !lock_shared(&lock)? {
+        return Ok(Peek::Busy);
+    }
+    let live = root.join("live");
+    let found =
+        fs::symlink_metadata(&live).with_context(|| format!("cannot read {}", live.display()))?;
+    check_own_folder(&live, &found)?;
+    read_live(&live, Tidy::Leave).map(Peek::Records)
+}
+
+/// How often the view tries the shared lock before it calls the queue busy.
+const PEEK_TRIES: u32 = 3;
+const PEEK_PAUSE: Duration = Duration::from_millis(5);
+
+fn lock_shared(lock: &File) -> anyhow::Result<bool> {
+    let mut tries = 0;
+    loop {
+        match flock(lock, FlockOperation::NonBlockingLockShared) {
+            Ok(()) => return Ok(true),
+            Err(Errno::WOULDBLOCK) if tries < PEEK_TRIES => {
+                tries += 1;
+                thread::sleep(PEEK_PAUSE);
+            }
+            Err(Errno::WOULDBLOCK) => return Ok(false),
+            Err(error) => return Err(error).context("cannot lock state.lock"),
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -211,6 +257,10 @@ fn create_own_folder(path: &Path) -> anyhow::Result<()> {
     }
     let found =
         fs::symlink_metadata(path).with_context(|| format!("cannot read {}", path.display()))?;
+    check_own_folder(path, &found)
+}
+
+fn check_own_folder(path: &Path, found: &fs::Metadata) -> anyhow::Result<()> {
     if found.file_type().is_symlink() {
         bail!("{} is a symbolic link", path.display());
     }
