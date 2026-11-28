@@ -247,7 +247,8 @@ pub struct Waiter {
     /// With the owner and the command, the cwd lets a later call take back a kept place.
     pub cwd: PathBuf,
     pub command: Vec<String>,
-    /// Arrival time; the line is ordered by class, then by this.
+    /// Arrival time, for display. The line is ordered by class, then by ticket,
+    /// so a clock that steps back cannot move an arrival ahead.
     pub since: UnixMillis,
     pub state: WaitState,
 }

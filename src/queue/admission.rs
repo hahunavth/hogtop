@@ -46,7 +46,7 @@ pub fn admit(
             WaitState::Kept { .. } => {}
         }
     }
-    line.sort_by_key(|waiter| (waiter.owner.class(), waiter.since, waiter.ticket));
+    line.sort_by_key(|waiter| (waiter.owner.class(), waiter.ticket));
 
     for waiter in line {
         if used + waiter.points.0 > budget.0 {
@@ -155,12 +155,12 @@ mod tests {
                 expected: vec![Admit(Ticket(2))],
             },
             Case {
-                name: "agents keep first-come order",
+                name: "agents keep first-come order by ticket, even after the clock stepped back",
                 budget: 1,
                 holders: vec![],
                 waiters: vec![waiter(1, Agent, 20, 1), waiter(2, Agent, 10, 1)],
                 dead: &[],
-                expected: vec![Admit(Ticket(2))],
+                expected: vec![Admit(Ticket(1))],
             },
             Case {
                 name: "a large head blocks smaller jobs behind it",
@@ -183,13 +183,13 @@ mod tests {
                 budget: 3,
                 holders: vec![],
                 waiters: vec![
-                    waiter(1, Agent, 30, 1),
-                    waiter(2, Agent, 10, 1),
-                    waiter(3, Agent, 20, 1),
+                    waiter(3, Agent, 30, 1),
+                    waiter(1, Agent, 10, 1),
+                    waiter(2, Agent, 20, 1),
                     waiter(4, Agent, 40, 1),
                 ],
                 dead: &[],
-                expected: vec![Admit(Ticket(2)), Admit(Ticket(3)), Admit(Ticket(1))],
+                expected: vec![Admit(Ticket(1)), Admit(Ticket(2)), Admit(Ticket(3))],
             },
             Case {
                 name: "a dead holder is dropped and frees its points",

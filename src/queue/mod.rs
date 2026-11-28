@@ -113,7 +113,7 @@ impl Queue {
                         && waiter.cwd == request.cwd
                         && waiter.command == request.command
                 })
-                .min_by_key(|waiter| waiter.since);
+                .min_by_key(|waiter| waiter.ticket);
             let ticket = match kept {
                 Some(waiter) => {
                     waiter.state = WaitState::Waiting;
