@@ -113,6 +113,19 @@ fn a_workload_is_the_tree_under_its_topmost_heavy_command() {
 }
 
 #[test]
+fn an_agent_started_by_a_heavy_command_is_never_part_of_its_workload() {
+    let attribution = attributed();
+    // zsh -> cargo run -> codex -> zsh: the codex session keeps its own processes.
+    assert_eq!(pids(&session(&attribution, 602).members), vec![602, 603]);
+    let cargo_run = attribution
+        .workloads
+        .iter()
+        .find(|workload| workload.members.contains(&Member::Process(Pid(601))))
+        .unwrap();
+    assert_eq!(pids(&cargo_run.members), vec![601]);
+}
+
+#[test]
 fn a_persons_heavy_command_is_a_workload_with_no_agent() {
     let attribution = attributed();
     let cargo = workload(&attribution, "cargo");
@@ -132,11 +145,11 @@ fn a_persons_heavy_command_is_a_workload_with_no_agent() {
 fn processes_with_no_agent_ancestor_and_no_workload_are_unowned() {
     let attribution = attributed();
     let unowned = &attribution.unowned;
-    // launchd, the terminal app, login, two person shells, top, the children
-    // of a reused pid, and a process whose parent is gone.
+    // launchd, the terminal app, login, three person shells, top, the
+    // children of a reused pid, and a process whose parent is gone.
     assert_eq!(
         pids(&unowned.members),
-        vec![1, 90, 100, 101, 199, 300, 303, 401, 402, 500]
+        vec![1, 90, 100, 101, 199, 300, 303, 401, 402, 500, 600]
     );
 }
 
@@ -200,6 +213,7 @@ fn workloads_come_heaviest_first() {
             &Label::Command("vitest".into()),
             &Label::Command("cargo".into()),
             &Label::Command("docker compose".into()),
+            &Label::Command("cargo".into()),
         ]
     );
 }

@@ -455,5 +455,59 @@
   "started_at": 30000,
   "cpu_percent": 0.1,
   "resident": 20971520
+ },
+ {
+  "pid": 600,
+  "parent": 90,
+  "name": "zsh",
+  "argv": [
+   "-zsh"
+  ],
+  "cwd": "/home/dev/work/app-a",
+  "started_at": 70000,
+  "cpu_percent": 0.0,
+  "resident": 10485760
+ },
+ {
+  "pid": 601,
+  "parent": 600,
+  "name": "cargo",
+  "argv": [
+   "cargo",
+   "run",
+   "--",
+   "review"
+  ],
+  "cwd": "/home/dev/work/app-a",
+  "started_at": 71000,
+  "cpu_percent": 0.2,
+  "resident": 41943040
+ },
+ {
+  "pid": 602,
+  "parent": 601,
+  "name": "node",
+  "argv": [
+   "node",
+   "/usr/local/bin/codex"
+  ],
+  "cwd": "/home/dev/work/app-a",
+  "started_at": 72000,
+  "cpu_percent": 4.0,
+  "resident": 209715200
+ },
+ {
+  "pid": 603,
+  "parent": 602,
+  "name": "zsh",
+  "argv": [
+   "/bin/zsh",
+   "-c",
+   "git diff"
+  ],
+  "cwd": "/home/dev/work/app-a",
+  "started_at": 73000,
+  "cpu_percent": 0.0,
+  "resident": 3145728
  }
 ]
