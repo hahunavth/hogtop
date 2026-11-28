@@ -206,7 +206,7 @@ pub enum Note {
     Queued,
     /// A Compose stack under [`IDLE_CPU_PERCENT`], up this long.
     Idle { up_ms: u64 },
-    /// A command with more processes than the default budget: its root and
+    /// A command with more worker processes than half the cores: its root and
     /// this many more.
     Workers(u32),
 }
