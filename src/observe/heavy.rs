@@ -5,7 +5,8 @@ use super::process::Proc;
 pub struct HeavyRow {
     /// The workload's label: `vitest`, `cargo`.
     pub label: &'static str,
-    pub matches: Matches,
+    /// Any of these marks the command.
+    pub matches: &'static [Matches],
 }
 
 pub enum Matches {
@@ -24,80 +25,81 @@ pub enum Matches {
 pub const HEAVY: &[HeavyRow] = &[
     HeavyRow {
         label: "vitest",
-        matches: Matches::Script(&["vitest"]),
+        matches: &[Matches::Script(&["vitest"])],
     },
     HeavyRow {
         label: "jest",
-        matches: Matches::Script(&["jest", "jest-cli"]),
+        matches: &[Matches::Script(&["jest", "jest-cli"])],
     },
     HeavyRow {
         label: "playwright",
-        matches: Matches::Script(&["playwright", "@playwright", "playwright-core"]),
+        matches: &[Matches::Script(&[
+            "playwright",
+            "@playwright",
+            "playwright-core",
+        ])],
     },
     HeavyRow {
         label: "tsc",
-        matches: Matches::Script(&["tsc"]),
+        matches: &[Matches::Script(&["tsc"])],
     },
     HeavyRow {
         label: "tsgo",
-        matches: Matches::Executable(&["tsgo"]),
-    },
-    HeavyRow {
-        label: "tsgo",
-        matches: Matches::Script(&["tsgo"]),
+        matches: &[Matches::Executable(&["tsgo"]), Matches::Script(&["tsgo"])],
     },
     HeavyRow {
         label: "pytest",
-        matches: Matches::Script(&["pytest"]),
+        matches: &[Matches::Script(&["pytest"])],
     },
     HeavyRow {
         label: "bun test",
-        matches: Matches::Subcommand("bun", &["test"]),
+        matches: &[Matches::Subcommand("bun", &["test"])],
     },
     HeavyRow {
         label: "cargo",
-        matches: Matches::Executable(&["cargo"]),
+        matches: &[Matches::Executable(&["cargo"])],
     },
     HeavyRow {
         label: "rustc",
-        matches: Matches::Executable(&["rustc"]),
+        matches: &[Matches::Executable(&["rustc"])],
     },
     HeavyRow {
         label: "go",
-        matches: Matches::Subcommand("go", &["build", "test", "run", "vet", "install"]),
+        matches: &[Matches::Subcommand(
+            "go",
+            &["build", "test", "run", "vet", "install"],
+        )],
     },
     HeavyRow {
         label: "gradle",
-        matches: Matches::Executable(&["gradle"]),
-    },
-    HeavyRow {
-        label: "gradle",
-        matches: Matches::Argument(
-            "java",
-            &[
-                "org.gradle.launcher.daemon.bootstrap.GradleDaemon",
-                "org.gradle.wrapper.GradleWrapperMain",
-            ],
-        ),
-    },
-    HeavyRow {
-        label: "docker compose",
-        matches: Matches::Subcommand("docker", &["compose"]),
+        matches: &[
+            Matches::Executable(&["gradle"]),
+            Matches::Argument(
+                "java",
+                &[
+                    "org.gradle.launcher.daemon.bootstrap.GradleDaemon",
+                    "org.gradle.wrapper.GradleWrapperMain",
+                ],
+            ),
+        ],
     },
     HeavyRow {
         label: "docker compose",
-        matches: Matches::Executable(&["docker-compose"]),
+        matches: &[
+            Matches::Subcommand("docker", &["compose"]),
+            Matches::Executable(&["docker-compose"]),
+        ],
     },
     HeavyRow {
         label: "chromium",
-        matches: Matches::Executable(&[
+        matches: &[Matches::Executable(&[
             "chrome-headless-shell",
             "headless_shell",
             "chromium",
             "chromium-browser",
             "Chromium",
             "Google Chrome for Testing",
-        ]),
+        ])],
     },
 ];
 
@@ -109,7 +111,7 @@ pub fn heavy_label(process: &Proc) -> Option<&'static str> {
     }
     HEAVY
         .iter()
-        .find(|row| row.matches.matches(process))
+        .find(|row| row.matches.iter().any(|it| it.matches(process)))
         .map(|row| row.label)
 }
 
