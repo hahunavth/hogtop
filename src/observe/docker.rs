@@ -297,7 +297,8 @@ pub fn parse_info(body: &[u8]) -> anyhow::Result<DockerVm> {
 #[derive(Default)]
 pub struct DockerReader {
     previous: HashMap<ContainerId, CpuReading>,
-    /// A container keeps its start time while it stays in the list.
+    /// A container keeps its start time while it stays in the list and its
+    /// CPU counter does not go down.
     started: HashMap<ContainerId, UnixMillis>,
 }
 
@@ -309,9 +310,22 @@ impl DockerReader {
         let mut seen = HashMap::new();
         let mut started = HashMap::new();
         for container in &mut containers {
+            let path = format!(
+                "/containers/{}/stats?stream=false&one-shot=true",
+                container.id.0
+            );
+            // A container that stopped between the list and its stats has no use to count.
+            let stats = http::get(socket, &path)
+                .and_then(|body| parse_stats(&body))
+                .ok();
+            // A CPU counter that went down belongs to a new run: the container restarted.
+            let before = self.previous.get(&container.id).copied();
+            let restarted = before
+                .zip(stats)
+                .is_some_and(|(before, stats)| stats.cpu.total < before.total);
             let start = match self.started.get(&container.id) {
-                Some(start) => Some(*start),
-                None => http::get(socket, &format!("/containers/{}/json", container.id.0))
+                Some(start) if !restarted => Some(*start),
+                _ => http::get(socket, &format!("/containers/{}/json", container.id.0))
                     .and_then(|body| parse_started_at(&body))
                     .ok(),
             };
@@ -319,15 +333,10 @@ impl DockerReader {
                 container.started_at = start;
                 started.insert(container.id.clone(), start);
             }
-            let path = format!(
-                "/containers/{}/stats?stream=false&one-shot=true",
-                container.id.0
-            );
-            // A container that stopped between the list and its stats has no use to count.
-            let Ok(stats) = http::get(socket, &path).and_then(|body| parse_stats(&body)) else {
+            let Some(stats) = stats else {
                 continue;
             };
-            if let Some(before) = self.previous.get(&container.id).copied().or(stats.precpu) {
+            if let Some(before) = before.or(stats.precpu) {
                 container.cpu_percent = cpu_percent(before, stats.cpu);
             }
             container.resident = stats.resident;

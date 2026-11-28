@@ -199,6 +199,41 @@ fn container_cpu_is_the_cpu_time_between_two_reads_over_their_read_times() {
 }
 
 #[test]
+fn a_restarted_container_gets_its_new_start_time() {
+    let folder = tempfile::tempdir().unwrap();
+    let reads = Arc::new(AtomicUsize::new(0));
+    let socket = engine(folder.path(), {
+        let reads = Arc::clone(&reads);
+        move |path| {
+            let restarted = reads.load(Ordering::SeqCst) > 1;
+            if path == "/info" {
+                INFO_HTTP.to_vec()
+            } else if path == "/containers/json" {
+                one_container()
+            } else if path.contains("/stats?") {
+                // `docker restart` between the second and third read resets the CPU counter.
+                match reads.fetch_add(1, Ordering::SeqCst) {
+                    0 => stats("2026-11-28T09:00:00Z", 10_000_000_000),
+                    1 => stats("2026-11-28T09:00:01Z", 11_000_000_000),
+                    _ => stats("2026-11-28T09:00:02Z", 200_000_000),
+                }
+            } else if restarted {
+                json(br#"{"State":{"StartedAt":"2026-11-28T09:00:01.8Z"}}"#)
+            } else {
+                json(br#"{"State":{"StartedAt":"2026-11-28T08:00:00Z"}}"#)
+            }
+        }
+    });
+
+    let mut reader = DockerReader::default();
+    reader.read(&socket).unwrap();
+    let (_, before) = reader.read(&socket).unwrap();
+    assert_eq!(before[0].started_at, UnixMillis(1_795_852_800_000));
+    let (_, after) = reader.read(&socket).unwrap();
+    assert_eq!(after[0].started_at, UnixMillis(1_795_856_401_800));
+}
+
+#[test]
 fn the_engines_own_previous_reading_counts_on_the_first_read() {
     let body = br#"{"read":"2026-11-28T09:00:01Z","preread":"2026-11-28T09:00:00Z","cpu_stats":{"cpu_usage":{"total_usage":3000000000}},"precpu_stats":{"cpu_usage":{"total_usage":2000000000}},"memory_stats":{"usage":0}}"#;
     let stats = parse_stats(body).unwrap();
