@@ -3,8 +3,9 @@
 
 #![allow(dead_code)]
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -103,6 +104,53 @@ pub fn wait_until(what: &str, done: impl Fn() -> bool) {
         );
         thread::sleep(Duration::from_millis(10));
     }
+}
+
+/// Waits for `child` to exit. Past `GIVE_UP_AFTER` it kills the child and
+/// fails the test, so a broken queue never hangs the suite.
+pub fn finish(child: &mut Child) -> ExitStatus {
+    let start = Instant::now();
+    loop {
+        if let Some(status) = child.try_wait().expect("the child can be waited for") {
+            return status;
+        }
+        if start.elapsed() > GIVE_UP_AFTER {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("gave up waiting for process {} to exit", child.id());
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// `Command::status` with the deadline of `finish`.
+pub fn status(command: &mut Command) -> ExitStatus {
+    finish(&mut command.spawn().expect("the command starts"))
+}
+
+/// `Command::output` with the deadline of `finish`.
+pub fn output(command: &mut Command) -> Output {
+    let mut child = command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the command starts");
+    let stdout = drain(child.stdout.take().expect("piped stdout"));
+    let stderr = drain(child.stderr.take().expect("piped stderr"));
+    let status = finish(&mut child);
+    Output {
+        status,
+        stdout: stdout.join().expect("stdout is read"),
+        stderr: stderr.join().expect("stderr is read"),
+    }
+}
+
+fn drain(mut pipe: impl Read + Send + 'static) -> thread::JoinHandle<Vec<u8>> {
+    thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = pipe.read_to_end(&mut bytes);
+        bytes
+    })
 }
 
 pub fn read(path: &Path) -> String {

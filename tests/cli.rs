@@ -1,10 +1,9 @@
+mod queue_support;
+
 use std::process::{Command, Output};
 
 fn hogtop(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_hogtop"))
-        .args(args)
-        .output()
-        .expect("hogtop runs")
+    queue_support::output(Command::new(env!("CARGO_BIN_EXE_hogtop")).args(args))
 }
 
 fn stderr(output: &Output) -> String {

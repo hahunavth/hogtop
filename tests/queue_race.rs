@@ -2,7 +2,7 @@ mod queue_support;
 
 use std::process::Stdio;
 
-use queue_support::{TestQueue, read};
+use queue_support::{TestQueue, finish, read, status};
 
 #[test]
 fn fifty_jobs_on_a_budget_of_two_never_overlap_more_than_two() {
@@ -24,7 +24,7 @@ fn fifty_jobs_on_a_budget_of_two_never_overlap_more_than_two() {
         })
         .collect();
     for mut job in jobs {
-        assert_eq!(job.wait().expect("hogtop exits").code(), Some(0));
+        assert_eq!(finish(&mut job).code(), Some(0));
     }
 
     let log = read(&queue.file("log"));
@@ -51,12 +51,9 @@ fn a_killed_wrappers_command_keeps_the_slot_until_it_exits() {
     let mut wrapper = queue.blocker("a").spawn().expect("hogtop starts");
     queue.wait_for_file("a.started");
     wrapper.kill().expect("kill -9 the wrapper");
-    wrapper.wait().expect("the wrapper is gone");
+    finish(&mut wrapper);
 
-    let blocked = queue
-        .hogtop(&["--max-wait", "1", "--", "touch", "b.ran"])
-        .status()
-        .expect("hogtop runs");
+    let blocked = status(&mut queue.hogtop(&["--max-wait", "1", "--", "touch", "b.ran"]));
     assert_eq!(
         blocked.code(),
         Some(75),
@@ -69,7 +66,7 @@ fn a_killed_wrappers_command_keeps_the_slot_until_it_exits() {
         .spawn()
         .expect("hogtop starts");
     queue.release("a");
-    assert_eq!(waiting.wait().expect("hogtop exits").code(), Some(0));
+    assert_eq!(finish(&mut waiting).code(), Some(0));
     assert!(
         queue.file("b.ran").exists(),
         "b ran only after a's command ended"
@@ -82,19 +79,16 @@ fn a_nested_call_runs_at_once_on_a_full_budget() {
     let mut other = queue.blocker("other").spawn().expect("hogtop starts");
     queue.wait_for_file("other.started");
 
-    let nested = queue
-        .hogtop(&[
-            "--",
-            env!("CARGO_BIN_EXE_hogtop"),
-            "--max-wait",
-            "0",
-            "--",
-            "true",
-        ])
-        .status()
-        .expect("hogtop runs");
+    let nested = status(&mut queue.hogtop(&[
+        "--",
+        env!("CARGO_BIN_EXE_hogtop"),
+        "--max-wait",
+        "0",
+        "--",
+        "true",
+    ]));
     assert_eq!(nested.code(), Some(0));
 
     queue.release("other");
-    assert_eq!(other.wait().expect("hogtop exits").code(), Some(0));
+    assert_eq!(finish(&mut other).code(), Some(0));
 }
