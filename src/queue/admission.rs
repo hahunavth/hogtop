@@ -50,9 +50,9 @@ pub fn admit(
 
     let mut waiting = Vec::new();
     let mut ahead = 0;
-    for waiter in line {
+    for (position, waiter) in line.into_iter().enumerate() {
         let points = waiter.points.min(budget);
-        if waiting.is_empty() && used + points.0 <= budget.0 {
+        if position == 0 && used + points.0 <= budget.0 {
             used += points.0;
             decisions.push(Decision::Admit(waiter.ticket, points));
         } else {
@@ -252,7 +252,7 @@ mod tests {
                 expected: vec![Drop(Ticket(1)), Admit(Ticket(3), BudgetPoints(2))],
             },
             Case {
-                name: "heads are admitted in order while they fit",
+                name: "only the head of the line is admitted, even when the next ones fit",
                 budget: 3,
                 holders: vec![],
                 waiters: vec![
@@ -262,11 +262,7 @@ mod tests {
                     waiter(4, Agent, 40, 1),
                 ],
                 dead: &[],
-                expected: vec![
-                    Admit(Ticket(1), BudgetPoints(1)),
-                    Admit(Ticket(2), BudgetPoints(1)),
-                    Admit(Ticket(3), BudgetPoints(1)),
-                ],
+                expected: vec![Admit(Ticket(1), BudgetPoints(1))],
             },
             Case {
                 name: "a dead holder is dropped and frees its points",
