@@ -21,10 +21,7 @@ use crate::queue::{Home, Queue, Request, Turn, Waited};
 /// Marks a process that runs inside a held slot. Its value is
 /// `<ticket>:<fd>`, the descriptor of the slot's locked record file.
 const HELD: &str = "HOGTOP_HELD";
-/// Set only when the caller has not set them.
 const WORKER_VARIABLES: [&str; 3] = ["VITEST_MAX_WORKERS", "CARGO_BUILD_JOBS", "GOMAXPROCS"];
-/// How often a waiter at the head of the line polls; each full budget of
-/// points ahead of it doubles the pause, up to `LAST_POLL`.
 const FIRST_POLL: Duration = Duration::from_millis(20);
 const LAST_POLL: Duration = Duration::from_millis(250);
 
@@ -105,7 +102,6 @@ pub fn run(request: RunRequest) -> anyhow::Result<ExitCode> {
     })
 }
 
-/// `HOGTOP_BUDGET`, else a quarter of the cores and at least 1.
 fn budget(cores: u64) -> anyhow::Result<BudgetPoints> {
     match std::env::var("HOGTOP_BUDGET") {
         Ok(value) => match value.parse::<u32>() {
@@ -117,7 +113,6 @@ fn budget(cores: u64) -> anyhow::Result<BudgetPoints> {
 }
 
 fn wait(queue: &Queue, request: &Request, max_wait: Option<Duration>) -> anyhow::Result<Waited> {
-    // A wait too long for the clock to reach waits forever.
     let deadline = max_wait.and_then(|wait| Instant::now().checked_add(wait));
     let (mut place, mut turn) = queue.join(request)?;
     loop {
@@ -138,10 +133,8 @@ fn wait(queue: &Queue, request: &Request, max_wait: Option<Duration>) -> anyhow:
     }
 }
 
-/// Signals the wrapper passes on to the command.
 const FORWARDED: [c_int; 3] = [libc::SIGINT, libc::SIGTERM, libc::SIGHUP];
 
-/// The command's pid while it runs, else 0.
 static CHILD: AtomicI32 = AtomicI32::new(0);
 
 /// Starts the command with the forwarded signals blocked, so one that arrives
@@ -287,7 +280,6 @@ fn die_by(signal: c_int) -> ExitCode {
     ExitCode::from(128 + signal as u8)
 }
 
-/// `14:03:05` in the local time zone.
 fn clock_time(at: UnixMillis) -> String {
     let seconds = (at.0 / 1000) as libc::time_t;
     // SAFETY: localtime_r only reads `seconds` and writes `local`.

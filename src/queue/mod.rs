@@ -1,8 +1,4 @@
 //! Record files, locks, the admission function.
-//!
-//! Every call locks `state.lock`, reads the records, and runs one pass: drop
-//! the dead records, and admit the caller when it is at the head of the line
-//! and its cost fits.
 
 mod admission;
 mod home;
@@ -23,7 +19,6 @@ use admission::{Decision, admit};
 pub use home::Home;
 use home::{Locked, Snapshot};
 
-/// How long a waiter that reached `--max-wait` keeps its place.
 const KEEP_PLACE_FOR: Duration = Duration::from_secs(10 * 60);
 
 /// The content of one file in `live/`.
@@ -43,7 +38,6 @@ impl Record {
     }
 }
 
-/// What a caller asks the queue for.
 pub struct Request {
     pub points: BudgetPoints,
     pub owner: Owner,
@@ -67,7 +61,6 @@ pub enum Turn {
     },
 }
 
-/// How a wait ended.
 pub enum Waited {
     Admitted(Place, Share),
     /// `--max-wait` ran out. A call with the same owner, folder and command
@@ -200,7 +193,6 @@ impl Queue {
                         budget: pass.budget,
                     }));
                 }
-                // That waiter admits itself on its next poll.
                 Decision::Admit(..) => {}
             }
         }
@@ -234,8 +226,6 @@ impl Snapshot {
     }
 }
 
-/// The tickets whose record still has its process, or for a `hold`, its pid or
-/// Compose project.
 fn live_set(snapshot: &Snapshot) -> HashSet<Ticket> {
     let held = snapshot.records.iter().filter_map(|record| match record {
         // `hold` arrives in v0.2; nothing writes these records before then.
@@ -256,7 +246,6 @@ fn now() -> UnixMillis {
     UnixMillis(since_epoch.as_millis() as u64)
 }
 
-/// The tool a command runs, by the file name of its program.
 fn label(command: &[String]) -> Label {
     let program = command.first().map(String::as_str).unwrap_or_default();
     let name = Path::new(program)

@@ -1,6 +1,3 @@
-//! The queue's folder: `state.lock`, and one record file per holder and per
-//! waiter in `live/`.
-
 use std::collections::HashSet;
 use std::ffi::CString;
 use std::fs::{self, DirBuilder, File, OpenOptions};
@@ -20,19 +17,14 @@ pub struct Home {
     root: PathBuf,
 }
 
-/// `state.lock`, held. Records are read and written only through it, so each
-/// read-decide-write pass sees records that no other pass is changing.
 pub struct Locked<'home> {
     home: &'home Home,
     _lock: File,
 }
 
-/// The records on disk, read under `state.lock`.
 pub struct Snapshot {
     pub records: Vec<Record>,
-    /// The tickets whose file some process keeps locked.
     pub locked: HashSet<Ticket>,
-    /// One more than the highest ticket on disk.
     pub next_ticket: Ticket,
 }
 
@@ -56,8 +48,6 @@ impl Home {
         Ok(Self { root })
     }
 
-    /// The file that holds the ticket's record. Its exclusive `flock` is the
-    /// record's liveness.
     fn record_path(&self, ticket: Ticket) -> PathBuf {
         self.root.join("live").join(format!("{}.json", ticket.0))
     }
@@ -100,8 +90,6 @@ impl Home {
 }
 
 impl Locked<'_> {
-    /// Reads every record. A file that cannot be read costs that one record:
-    /// it is removed with a warning, and the rest of the queue goes on.
     pub fn read(&self) -> anyhow::Result<Snapshot> {
         let live = self.home.root.join("live");
         let mut snapshot = Snapshot {
@@ -129,8 +117,6 @@ impl Locked<'_> {
                         }
                     }
                 }
-                // Only a pass writes a temporary file, and passes take turns,
-                // so one seen here was left by a pass that died.
                 Some(FileKind::Temporary) => {
                     let _ = fs::remove_file(&path);
                 }
@@ -182,9 +168,6 @@ fn file_kind(path: &Path) -> Option<FileKind> {
     }
 }
 
-/// The record, and whether some process keeps its file locked. An error other
-/// than a free lock counts as locked, so a doubt never admits more than the
-/// budget.
 fn read_record(path: &Path, ticket: Ticket) -> anyhow::Result<(Record, bool)> {
     let file = File::open(path)?;
     let locked = flock(&file, FlockOperation::NonBlockingLockExclusive).is_err();

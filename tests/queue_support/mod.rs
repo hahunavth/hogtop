@@ -1,6 +1,3 @@
-//! A queue of its own for each test: a temporary `HOGTOP_HOME`, a budget, and a
-//! work folder the commands write their marks into.
-
 #![allow(dead_code)]
 
 use std::ffi::{CStr, CString};
@@ -18,7 +15,6 @@ use hogtop::model::{Holder, WaitState};
 use hogtop::queue::Record;
 use tempfile::TempDir;
 
-/// A safety net so a broken queue fails the test instead of hanging it.
 const GIVE_UP_AFTER: Duration = Duration::from_secs(60);
 
 pub struct TestQueue {
@@ -37,20 +33,16 @@ impl TestQueue {
         self.folder.path().join("home")
     }
 
-    /// A file in the work folder, where every command runs.
     pub fn file(&self, name: &str) -> PathBuf {
         self.folder.path().join("work").join(name)
     }
 
-    /// `hogtop <args>` in the work folder, outside any held slot, with no
-    /// worker variable from the environment of the test.
     pub fn hogtop(&self, args: &[&str]) -> Command {
         let mut command = self.command(env!("CARGO_BIN_EXE_hogtop"));
         command.args(args);
         command
     }
 
-    /// `program` with the folder and environment of `hogtop`.
     pub fn command(&self, program: &str) -> Command {
         let mut command = Command::new(program);
         command
@@ -69,9 +61,6 @@ impl TestQueue {
         command
     }
 
-    /// A shell command run through hogtop that touches `<name>.started`, then
-    /// holds its slot until the file `<name>.release` exists. It also stops
-    /// when the test's folder is gone, so a failed test leaves no process.
     pub fn blocker(&self, name: &str) -> Command {
         let script = format!(
             "touch {name}.started; while [ -f {name}.started ] && [ ! -f {name}.release ]; do sleep 0.01; done; touch {name}.ended"
@@ -88,7 +77,6 @@ impl TestQueue {
         wait_until(&format!("{} exists", path.display()), || path.exists());
     }
 
-    /// The records in `live/`, read without the queue's lock.
     pub fn records(&self) -> Vec<Record> {
         let Ok(entries) = std::fs::read_dir(self.home().join("live")) else {
             return Vec::new();
@@ -114,7 +102,6 @@ impl TestQueue {
             .collect()
     }
 
-    /// Waits until `count` waiters are in line and not kept.
     pub fn wait_for_waiters(&self, count: usize) {
         wait_until(&format!("{count} waiters in line"), || {
             let waiting = self
@@ -140,8 +127,6 @@ pub fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
     }
 }
 
-/// Waits for `child` to exit. Past `GIVE_UP_AFTER` it kills the child and
-/// fails the test, so a broken queue never hangs the suite.
 pub fn finish(child: &mut Child) -> ExitStatus {
     let start = Instant::now();
     loop {
@@ -157,19 +142,16 @@ pub fn finish(child: &mut Child) -> ExitStatus {
     }
 }
 
-/// kill(2): the signal goes to that one process, as an agent sends it.
 pub fn send(child: &Child, signal: libc::c_int) {
     // SAFETY: kill only reads its arguments.
     let sent = unsafe { libc::kill(child.id() as libc::pid_t, signal) };
     assert_eq!(sent, 0, "kill: {}", std::io::Error::last_os_error());
 }
 
-/// `Command::status` with the deadline of `finish`.
 pub fn status(command: &mut Command) -> ExitStatus {
     finish(&mut command.spawn().expect("the command starts"))
 }
 
-/// `Command::output` with the deadline of `finish`.
 pub fn output(command: &mut Command) -> Output {
     let mut child = command
         .stdout(Stdio::piped())
@@ -194,7 +176,6 @@ fn drain(mut pipe: impl Read + Send + 'static) -> thread::JoinHandle<Vec<u8>> {
     })
 }
 
-/// What the command printed, trimmed.
 pub fn stdout(output: &Output) -> String {
     String::from_utf8_lossy(&output.stdout).trim().to_owned()
 }
@@ -207,7 +188,6 @@ pub fn read(path: &Path) -> String {
     std::fs::read_to_string(path).unwrap_or_default()
 }
 
-/// A pseudo-terminal, as a terminal app opens for its shell.
 pub struct Terminal {
     master: File,
     path: CString,
@@ -259,7 +239,6 @@ impl Terminal {
                 if terminal < 0 || libc::ioctl(terminal, libc::TIOCSCTTY as _, 0) < 0 {
                     return Err(std::io::Error::last_os_error());
                 }
-                // The command reads the terminal, which also keeps it open.
                 if libc::dup2(terminal, 0) < 0 {
                     return Err(std::io::Error::last_os_error());
                 }

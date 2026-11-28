@@ -27,8 +27,6 @@ int main(void) {
 }
 "#;
 
-/// Builds `COUNT_SIGINTS` in the work folder with the C compiler that Rust
-/// links with.
 fn sigint_counter(queue: &TestQueue) -> String {
     std::fs::write(queue.file("count.c"), COUNT_SIGINTS).unwrap();
     let built = status(std::process::Command::new("cc").args([
@@ -49,7 +47,6 @@ fn ctrl_c_in_a_terminal_reaches_the_command_once() {
     queue.wait_for_file("ready");
 
     terminal.press_ctrl_c();
-    // Room for a second, forwarded SIGINT to arrive.
     thread::sleep(Duration::from_millis(500));
     std::fs::write(queue.file("stop"), "").unwrap();
 

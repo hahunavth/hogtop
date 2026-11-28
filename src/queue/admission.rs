@@ -1,7 +1,3 @@
-//! The admission function: which records leave the queue, and which waiters
-//! take their points. It reads no file and no clock, so a table of cases
-//! covers it.
-
 use std::collections::HashSet;
 
 use crate::model::{BudgetPoints, Ticket, UnixMillis, WaitState};
@@ -10,28 +6,17 @@ use super::Record;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Decision {
-    /// The record's process is gone, or its kept place ran out.
     Drop(Ticket),
-    /// The waiter takes these points and becomes a holder.
     Admit(Ticket, BudgetPoints),
 }
 
-/// The decisions of one pass, and the budget it admitted against.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pass {
     pub budget: BudgetPoints,
     pub decisions: Vec<Decision>,
-    /// Each waiter left in the line, with the points of the waiters ahead of
-    /// it.
     pub waiting: Vec<(Ticket, u32)>,
 }
 
-/// `live` holds the tickets whose process still keeps its lock. A kept waiter
-/// has no process: it keeps its place until `until` but blocks no one, since
-/// nobody is there to run.
-///
-/// The budget belongs to the machine, not to one caller: the pass admits
-/// against the smallest budget among the caller and the live records.
 pub fn admit(
     records: &[Record],
     live: &HashSet<Ticket>,
@@ -94,8 +79,6 @@ mod tests {
     use Decision::{Admit, Drop};
 
     const NOW: UnixMillis = UnixMillis(1_000);
-    /// The budget of every record unless a case sets one: above every
-    /// caller's, so the caller's budget decides.
     const LARGE: BudgetPoints = BudgetPoints(100);
 
     fn owner(class: Class) -> Owner {
@@ -151,7 +134,6 @@ mod tests {
         budget: u32,
         holders: Vec<Holder>,
         waiters: Vec<Waiter>,
-        /// Every other ticket is live.
         dead: &'static [u64],
         expected: Vec<Decision>,
     }
@@ -347,7 +329,6 @@ mod tests {
         ];
         let live = records.iter().map(Record::ticket).collect();
         let pass = admit(&records, &live, NOW, BudgetPoints(2));
-        // A cost above the budget counts as the whole budget.
         let expected = [(Ticket(2), 0), (Ticket(3), 1), (Ticket(4), 3)];
         assert_eq!(pass.waiting, expected);
     }

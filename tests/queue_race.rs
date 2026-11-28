@@ -143,7 +143,6 @@ fn a_leaked_or_empty_hogtop_held_still_queues() {
     let printed = output(&mut queue.hogtop(&["--", "sh", "-c", "echo $HOGTOP_HELD"]));
     let leaked = stdout(&printed);
 
-    // Inside the only slot, a real nested call runs at once.
     let script = r#""$0" --max-wait 0 -- touch nested.ran
         touch inside.ready
         while [ -f inside.ready ] && [ ! -f inside.release ]; do sleep 0.01; done"#;
@@ -160,7 +159,6 @@ fn a_leaked_or_empty_hogtop_held_still_queues() {
         .expect("the slot has a holder")
         .ticket
         .0;
-    // The live ticket, with stdin open on another file of the same folder.
     let borrowed = format!("{held_ticket}:0");
     for held in ["", "7", "garbage", &leaked, &borrowed] {
         let other_file = std::fs::File::open(queue.home().join("state.lock")).unwrap();

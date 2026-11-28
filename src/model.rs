@@ -218,11 +218,9 @@ pub struct Holder {
     pub ticket: Ticket,
     pub pool: Pool,
     pub points: BudgetPoints,
-    /// The budget of the caller. The queue admits against the smallest
-    /// budget among the live records.
+    /// The budget of the caller.
     pub budget: BudgetPoints,
-    /// The hogtop process that waited for the slot. The view joins the
-    /// command's processes to the holder through it.
+    /// The hogtop process that waited for the slot.
     pub pid: Pid,
     pub owner: Owner,
     pub label: Label,
@@ -250,15 +248,13 @@ pub struct Waiter {
     pub pool: Pool,
     /// The cost the caller asked for. A cost above the budget takes the whole budget.
     pub points: BudgetPoints,
-    /// The budget of the caller. The queue admits against the smallest
-    /// budget among the live records.
+    /// The budget of the caller.
     pub budget: BudgetPoints,
     pub owner: Owner,
     /// With the owner and the command, the cwd lets a later call take back a kept place.
     pub cwd: PathBuf,
     pub command: Vec<String>,
-    /// Arrival time, for display. The line is ordered by class, then by ticket,
-    /// so a clock that steps back cannot move an arrival ahead.
+    /// Arrival time, for display.
     pub since: UnixMillis,
     pub state: WaitState,
 }

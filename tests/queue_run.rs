@@ -27,7 +27,6 @@ fn max_wait_exits_75_and_a_later_call_keeps_its_place() {
         .spawn()
         .expect("hogtop starts");
     queue.wait_for_waiters(1);
-    // The same owner, folder and command; only --max-wait differs.
     let mut b_again = queue
         .hogtop(&["--", "sh", "-c", "echo b >> order"])
         .spawn()
@@ -75,7 +74,6 @@ fn hogtop_failing_itself_exits_125() {
 #[test]
 fn a_queue_folder_that_is_a_symbolic_link_is_refused() {
     let queue = TestQueue::new(1);
-    // Another user's folder, planted where the queue's folder would be.
     let elsewhere = queue.file("elsewhere");
     std::fs::create_dir(&elsewhere).unwrap();
     std::os::unix::fs::symlink(&elsewhere, queue.home()).unwrap();
@@ -152,7 +150,6 @@ fn the_command_gets_a_worker_count_for_its_share_of_the_budget() {
     assert_eq!(words[..4], vec![half.to_string(); 4], "{words:?}");
     assert_eq!(words.len(), 5, "HOGTOP_HELD is set: {words:?}");
 
-    // A cost above the budget takes the whole budget instead of waiting forever.
     let printed =
         output(&mut queue.hogtop(&["--cost", "5", "--", "sh", "-c", "echo $HOGTOP_CPUS"]));
     assert_eq!(stdout(&printed), cores().to_string());
@@ -176,7 +173,6 @@ fn worker_variables_the_caller_set_are_kept() {
 #[test]
 fn a_damaged_record_file_costs_only_that_record() {
     let queue = TestQueue::new(1);
-    // A first call creates the queue's folder.
     assert_eq!(status(&mut queue.hogtop(&["--", "true"])).code(), Some(0));
     let live = queue.home().join("live");
     std::fs::write(live.join("3.json"), "{\"record\": \"hol").unwrap();
