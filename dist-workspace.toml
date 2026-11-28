@@ -17,6 +17,9 @@ publish-jobs = ["./publish-crates", "./publish-npm", "./publish-homebrew"]
 pr-run-mode = "plan"
 github-attestations = true
 
+[dist.github-custom-runners]
+aarch64-apple-darwin = "macos-15"
+
 [dist.github-custom-job-permissions]
 "publish-crates" = { contents = "read", id-token = "write" }
 "publish-npm" = { contents = "read", id-token = "write" }
