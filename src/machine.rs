@@ -4,11 +4,13 @@ use sysinfo::{MemoryRefreshKind, System};
 
 use crate::model::{Bytes, Cores, Machine, Usage};
 
-/// The machine as of now.
-pub fn read(system: &mut System) -> Machine {
+/// The machine as of now, with the global CPU use the caller read from the
+/// same refresh.
+pub fn read(system: &mut System, cpu_percent: f32) -> Machine {
     system.refresh_memory_specifics(MemoryRefreshKind::everything());
     Machine {
         cores: cores(),
+        cpu_percent,
         memory: Usage {
             used: Bytes(system.used_memory()),
             total: Bytes(system.total_memory()),

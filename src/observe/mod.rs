@@ -53,12 +53,15 @@ impl Observer {
             docker: DockerReader::default(),
         };
         process::refresh_all(&mut observer.system);
+        observer.system.refresh_cpu_usage();
         let _ = observer.docker.read(&default_socket_candidates());
         Ok(observer)
     }
 
     pub fn observe(&mut self) -> Snapshot {
         process::refresh_all(&mut self.system);
+        self.system.refresh_cpu_usage();
+        let cpu_percent = self.system.global_cpu_usage();
         let at = now();
         let (docker, containers) = match self.docker.read(&default_socket_candidates()) {
             Ok(Reading {
@@ -82,7 +85,7 @@ impl Observer {
         } = attribute(&table, &containers, at, |folder| worktrees.of(folder));
         Snapshot {
             at,
-            machine: machine::read(&mut self.system),
+            machine: machine::read(&mut self.system, cpu_percent),
             docker,
             workloads,
             sessions,

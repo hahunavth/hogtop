@@ -69,7 +69,7 @@ pub struct View {
 pub struct Header {
     pub cores: u32,
     pub load_1m: f64,
-    /// Percent of the whole machine: the sum of every row over the cores.
+    /// Percent of the whole machine, from its global CPU use.
     pub cpu_percent: f32,
     pub memory: Usage,
     pub swap: Usage,
@@ -428,18 +428,6 @@ pub fn build(inputs: &Inputs) -> View {
     stacks.sort_by(|a, b| key(&b.totals).total_cmp(&key(&a.totals)));
 
     let unowned = Totals::from(snapshot.unowned.sample);
-    let cpu_sum = snapshot
-        .workloads
-        .iter()
-        .map(|workload| workload.sample.cpu_percent)
-        .chain(
-            snapshot
-                .sessions
-                .iter()
-                .map(|share| share.sample.cpu_percent),
-        )
-        .sum::<f32>()
-        + unowned.cpu_percent;
     let containers = snapshot
         .workloads
         .iter()
@@ -464,7 +452,7 @@ pub fn build(inputs: &Inputs) -> View {
         header: Header {
             cores,
             load_1m: inputs.load_1m,
-            cpu_percent: cpu_sum / cores.max(1) as f32,
+            cpu_percent: snapshot.machine.cpu_percent,
             memory: snapshot.machine.memory,
             swap: snapshot.machine.swap,
             docker: match &snapshot.docker {

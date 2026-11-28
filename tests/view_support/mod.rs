@@ -119,6 +119,7 @@ pub fn snapshot() -> Snapshot {
                 performance: 8,
                 efficiency: 0,
             },
+            cpu_percent: 42.0,
             memory: Usage {
                 used: Bytes(12 * GIB),
                 total: Bytes(16 * GIB),

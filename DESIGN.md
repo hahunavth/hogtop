@@ -59,7 +59,7 @@ hogtop starts from the view. The first command needs no setup and shows every he
 
 Each guarantee has a test that runs in CI on macOS and Linux.
 
-- The view counts each process and each container once. It assigns each one to exactly one owner, or it marks the process or container as unowned.
+- The view assigns each process and each container to exactly one owner, or it marks the process or container as unowned.
 - The queue never admits more than its budget. The default budget is a quarter of the cores, and `HOGTOP_BUDGET` sets another one. The budget belongs to the machine, so when callers set different budgets, the smallest one among the live callers applies.
 - A slot stays held until every process of the command has exited. The command's processes inherit the lock file, so the kernel frees the slot only after the last of them exits, including after a `kill -9`. heavy 0.1.2 fails this check. In a test on 2026-11-28, a killed wrapper freed its slot at once while the job kept running outside the cap.
 - A `hogtop` call inside a held slot runs at once, so a nested call never deadlocks.
@@ -71,7 +71,8 @@ Each guarantee has a test that runs in CI on macOS and Linux.
 The view and the queue share one model. Each sample of the machine builds the model again.
 
 ```
-Machine     cores (performance, efficiency), memory, swap
+Machine     cores (performance, efficiency), CPU use of the whole machine,
+            memory, swap
 Owner       agent session (optional) + worktree (optional)
 AgentSession  pid and start time of the nearest agent ancestor process,
               kind (claude, codex, opencode, gemini, cursor-agent, ...)
@@ -154,7 +155,7 @@ hogtop uses the second shape.
 - A Compose project is up since its earliest running container's `State.StartedAt`. `Created` stays at the first `up`, so a stack that restarted would look older than it is. hogtop inspects a container once and keeps its start while it stays in the list. When the container's CPU counter goes below its previous read, the container restarted between the two reads, by `docker restart` or a crash loop, so hogtop inspects it again.
 - A slow engine never stalls the view for long. A connect gives up after 250 ms, each request ends 1 s after it starts however slowly its bytes come, and one read of the engine (the info, the list, and each container's stats and inspect) ends after 3 s. A read that runs out of time fails, and hogtop leaves the engine alone for 30 s, so a frozen engine costs one bounded wait instead of one on every tick.
 - A container's CPU percent comes from two one-shot stats reads, because a one-shot read has no previous CPU counter. The time between them is the difference of the two bodies' `read` timestamps, not of the times the responses arrived, so a slow answer does not dilute the percent. An engine that ignores `one-shot` sends its own previous reading as `precpu_stats` at `preread`, and that reading counts when hogtop has no earlier one. A container's memory leaves out the inactive page cache, as `docker stats` does.
-- On macOS, the containers' memory is also part of the Docker VM's process, which is in the unowned share. Each process and container is still counted once, but memory totals across the two overlap.
+- On macOS, the containers' CPU and memory are also part of the Docker VM's process, which is in the unowned share. Each process and container still belongs to exactly one owner, but CPU and memory totals across the two overlap, so the header takes the machine's global CPU use instead of a sum.
 
 ## Code layout
 
@@ -218,13 +219,13 @@ next     you      app-e             pnpm build            1      8s
 q quit  ↑↓ select  enter details  s sort: cpu  ? help
 ```
 
-- **Header.** Line 1 has the core count, the 1-minute load average, the CPU of the whole machine, and memory and swap, used of total. Line 2 has the Docker engine, named from its socket's path, and its container count, or why it was not reached. Then the queue: points held of the budget, and how many callers wait. The budget is the smallest among the live records and this shell's own.
+- **Header.** Line 1 has the core count, the 1-minute load average, the CPU of the whole machine, and memory and swap, used of total. The CPU comes from the machine's global CPU use over the sample window, not from the rows. Line 2 has the Docker engine, named from its socket's path, and its container count, or why it was not reached. Then the queue: points held of the budget, and how many callers wait. The budget is the smallest among the live records and this shell's own.
 - **Sessions.** One row per agent session: kind, pid, and worktree, with the session's totals. Its heavy workloads are indented below it, each with its process count, then one `other processes (N)` row for the rest of its processes. Sessions are sorted, and so are the workloads inside a session.
 - **You.** Heavy workloads with no agent ancestor form a group named `you`. The person's other processes stay in `unowned`.
 - **Worktree names.** A worktree shows its folder name, or `parent/name` when another worktree on the screen has the same folder name. A workload in another worktree than its session's shows its own after a `·`.
 - **Compose stacks** are a group of their own, one row per project: the project and its worktree.
 - **Quiet sessions.** Every session under `QUIET_CPU_PERCENT` (1% of one core) whose workloads have no note folds into one `+N quiet sessions` row with their totals.
-- **Unowned** is the last row of the table, with its process count. The CPU of the rows adds up to the header's, since each process and container is counted once. Memory does not: the header's used memory also holds the kernel and its caches, and on macOS the containers' memory is also inside the Docker VM's process.
+- **Unowned** is the last row of the table, with its process count. The CPU of the rows does not add up to the header's: on macOS the containers' CPU is also inside the Docker VM's process, so a sum counts it twice. Memory does not either: the header's used memory also holds the kernel and its caches, and on macOS the containers' memory is also inside the Docker VM's process.
 - **Sorting.** By CPU, or by resident memory after `s`.
 
 ### Notes
@@ -284,7 +285,7 @@ The live view samples with `observe::Observer` once a second. The first sample w
 | `quiet` | `sessions`, `cpu_percent`, `resident_bytes`, `processes`. |
 | `unowned` | `cpu_percent`, `resident_bytes`, `processes`. |
 
-`cpu_percent` is percent of one core, so a workload on four busy cores reads 400. `cpu_percent_of_machine` is percent of all cores.
+`cpu_percent` is percent of one core, so a workload on four busy cores reads 400. `cpu_percent_of_machine` is the machine's global CPU use over the sample window, in percent of all cores.
 
 ## Scope of v0.1
 

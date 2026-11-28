@@ -31,7 +31,7 @@ fn at_100_columns_every_column_shows_and_no_line_is_longer() {
     }
     assert_eq!(
         lines[0],
-        "hogtop · 8 cores · load 12 · CPU 69% · mem 12.0/16G · swap 1.0/4.0G"
+        "hogtop · 8 cores · load 12 · CPU 42% · mem 12.0/16G · swap 1.0/4.0G"
     );
     assert_eq!(
         lines[1],

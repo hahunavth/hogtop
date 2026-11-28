@@ -34,9 +34,12 @@ impl TryFrom<u32> for BudgetPoints {
 }
 
 /// The machine the samples come from.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Machine {
     pub cores: Cores,
+    /// Percent of the whole machine, from its global CPU use over the sample
+    /// window.
+    pub cpu_percent: f32,
     pub memory: Usage,
     pub swap: Usage,
 }

@@ -242,22 +242,10 @@ fn the_persons_heavy_work_is_a_group_named_you_and_the_rest_stays_unowned() {
 }
 
 #[test]
-fn the_header_adds_up_every_row_and_counts_the_containers() {
+fn the_header_takes_the_machines_cpu_and_counts_the_containers() {
     let view = view(Sort::Cpu);
-    let rows: f32 = view
-        .groups
-        .iter()
-        .map(|group| group.totals.cpu_percent)
-        .sum::<f32>()
-        + view
-            .stacks
-            .iter()
-            .map(|stack| stack.totals.cpu_percent)
-            .sum::<f32>()
-        + view.quiet.unwrap().totals.cpu_percent
-        + view.unowned.cpu_percent;
-    assert!((view.header.cpu_percent - rows / 8.0).abs() < 1e-3);
-    assert!((view.header.cpu_percent - 554.5 / 8.0).abs() < 1e-3);
+    // The rows hold 554.5% of one core, and the machine says 42%.
+    assert_eq!(view.header.cpu_percent, 42.0);
     assert!(matches!(
         view.header.docker,
         hogtop::view::model::Docker::Reached {
