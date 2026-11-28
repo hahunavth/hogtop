@@ -23,12 +23,7 @@ fn help_lists_every_v0_1_command() {
 
 #[test]
 fn each_command_reports_not_implemented_with_exit_code_2() {
-    for args in [
-        &[][..],
-        &["--once"],
-        &["--once", "--json"],
-        &["--cost", "2", "--max-wait", "100", "--", "true"],
-    ] {
+    for args in [&[][..], &["--once"], &["--once", "--json"]] {
         let output = hogtop(args);
         assert_eq!(output.status.code(), Some(2), "{args:?}");
         assert!(stderr(&output).contains("not implemented yet"), "{args:?}");

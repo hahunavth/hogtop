@@ -117,11 +117,14 @@ hogtop uses the second shape.
 - Admission is a pure function from the state, the live set, and the time to a list of decisions. Waiters are ordered by class first, person before agent, and then by arrival. Only the head of the line is admitted, and it is admitted only when its full cost fits. Small jobs never pass a large job at the head, so a large job cannot starve.
 - A waiter polls `state.json`. It starts at 20 ms and backs off to 250 ms.
 - A waiter that reaches `--max-wait` marks its record `kept_until = now + 10 min` and exits with 75. A later call with the same owner, folder, and command takes that record back, along with its place in the line. The caller does not pass a ticket.
+- A kept record holds no one up while its caller is away. Admission skips it, and it keeps only its arrival time.
+- A cost above the budget takes the whole budget. Otherwise the job could never be admitted, and it would block the line forever.
 - `HOGTOP_HELD` in the environment marks a nested call. A nested call runs at once and takes nothing.
 - The state lives in `$HOGTOP_HOME`, or by default in a per-user folder on a local file system.
 - A ticket names one holder or waiter record and its file in `live/`. A waiter record also stores its folder and its command, so a later call can match a kept place.
 - A pool is a named budget. v0.1 has one pool, `default`.
-- `hogtop -- <command>` exits with the command's exit code, with 128 plus the signal number when a signal ended the command, with 75 when `--max-wait` ran out, and with 125 when hogtop itself failed.
+- `hogtop -- <command>` exits with the command's exit code, with 128 plus the signal number when a signal ended the command, with 75 when `--max-wait` ran out, and with 125 when hogtop itself failed. As with `env` and `timeout`, it exits with 127 when the command is not found and with 126 when the command cannot run.
+- The wrapper forwards SIGINT, SIGTERM, and SIGHUP to the command.
 
 ## Observation
 
