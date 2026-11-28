@@ -58,7 +58,7 @@ impl Home {
 
     /// The file that holds the ticket's record. Its exclusive `flock` is the
     /// record's liveness.
-    pub fn record_path(&self, ticket: Ticket) -> PathBuf {
+    fn record_path(&self, ticket: Ticket) -> PathBuf {
         self.root.join("live").join(format!("{}.json", ticket.0))
     }
 

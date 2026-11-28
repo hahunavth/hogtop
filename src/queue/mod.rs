@@ -19,12 +19,12 @@ use crate::model::{
     BudgetPoints, Holder, Label, Liveness, Owner, Pid, Pool, Ticket, UnixMillis, WaitState, Waiter,
 };
 
-pub use admission::{Decision, Pass, admit};
+use admission::{Decision, admit};
 pub use home::Home;
 use home::{Locked, Snapshot};
 
 /// How long a waiter that reached `--max-wait` keeps its place.
-pub const KEEP_PLACE_FOR: Duration = Duration::from_secs(10 * 60);
+const KEEP_PLACE_FOR: Duration = Duration::from_secs(10 * 60);
 
 /// The content of one file in `live/`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
