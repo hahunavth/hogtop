@@ -1,0 +1,459 @@
+[
+ {
+  "pid": 1,
+  "parent": null,
+  "name": "launchd",
+  "argv": [],
+  "cwd": "/",
+  "started_at": 1000,
+  "cpu_percent": 0.0,
+  "resident": 10485760
+ },
+ {
+  "pid": 90,
+  "parent": 1,
+  "name": "Terminal",
+  "argv": [
+   "/Applications/Terminal.app/Contents/MacOS/Terminal"
+  ],
+  "cwd": "/",
+  "started_at": 2000,
+  "cpu_percent": 1.5,
+  "resident": 125829120
+ },
+ {
+  "pid": 100,
+  "parent": 90,
+  "name": "login",
+  "argv": [
+   "login",
+   "-pfl",
+   "dev"
+  ],
+  "cwd": "/",
+  "started_at": 3000,
+  "cpu_percent": 0.0,
+  "resident": 10485760
+ },
+ {
+  "pid": 101,
+  "parent": 100,
+  "name": "zsh",
+  "argv": [
+   "-zsh"
+  ],
+  "cwd": "/home/dev/work/app-a",
+  "started_at": 3000,
+  "cpu_percent": 0.0,
+  "resident": 10485760
+ },
+ {
+  "pid": 102,
+  "parent": 101,
+  "name": "claude",
+  "argv": [
+   "claude"
+  ],
+  "cwd": "/home/dev/work/app-a",
+  "started_at": 4000,
+  "cpu_percent": 3.0,
+  "resident": 419430400
+ },
+ {
+  "pid": 103,
+  "parent": 102,
+  "name": "zsh",
+  "argv": [
+   "/bin/zsh",
+   "-c",
+   "yes > /dev/null"
+  ],
+  "cwd": "/home/dev/work/app-a/packages/web",
+  "started_at": 5000,
+  "cpu_percent": 0.0,
+  "resident": 10485760
+ },
+ {
+  "pid": 104,
+  "parent": 103,
+  "name": "yes",
+  "argv": [
+   "yes"
+  ],
+  "cwd": "/home/dev/work/app-a/packages/web",
+  "started_at": 5000,
+  "cpu_percent": 99.0,
+  "resident": 1048576
+ },
+ {
+  "pid": 105,
+  "parent": 102,
+  "name": "claude",
+  "argv": [
+   "ugrep",
+   "-E",
+   "TODO",
+   "src"
+  ],
+  "cwd": "/home/dev/work/app-a",
+  "started_at": 6000,
+  "cpu_percent": 40.0,
+  "resident": 5242880
+ },
+ {
+  "pid": 106,
+  "parent": 102,
+  "name": "docker",
+  "argv": [
+   "docker",
+   "compose",
+   "up",
+   "-d"
+  ],
+  "cwd": "/home/dev/work/app-a/infra",
+  "started_at": 6000,
+  "cpu_percent": 1.0,
+  "resident": 31457280
+ },
+ {
+  "pid": 107,
+  "parent": 102,
+  "name": "docker",
+  "argv": [
+   "docker",
+   "ps"
+  ],
+  "cwd": "/home/dev/work/app-a",
+  "started_at": 6000,
+  "cpu_percent": 0.5,
+  "resident": 20971520
+ },
+ {
+  "pid": 199,
+  "parent": 90,
+  "name": "zsh",
+  "argv": [
+   "-zsh"
+  ],
+  "cwd": "/home/dev/work/app-b",
+  "started_at": 7000,
+  "cpu_percent": 0.0,
+  "resident": 10485760
+ },
+ {
+  "pid": 200,
+  "parent": 199,
+  "name": "node",
+  "argv": [
+   "node",
+   "/usr/local/bin/codex"
+  ],
+  "cwd": "/home/dev/work/app-b",
+  "started_at": 8000,
+  "cpu_percent": 2.0,
+  "resident": 209715200
+ },
+ {
+  "pid": 201,
+  "parent": 200,
+  "name": "zsh",
+  "argv": [
+   "/bin/zsh",
+   "-c",
+   "pnpm test"
+  ],
+  "cwd": "/home/dev/work/app-b",
+  "started_at": 9000,
+  "cpu_percent": 0.0,
+  "resident": 10485760
+ },
+ {
+  "pid": 202,
+  "parent": 201,
+  "name": "node",
+  "argv": [
+   "node",
+   "/usr/local/lib/node_modules/pnpm/bin/pnpm.cjs",
+   "test"
+  ],
+  "cwd": "/home/dev/work/app-b",
+  "started_at": 9000,
+  "cpu_percent": 0.5,
+  "resident": 62914560
+ },
+ {
+  "pid": 203,
+  "parent": 202,
+  "name": "node",
+  "argv": [
+   "node",
+   "/home/dev/work/app-b/node_modules/.pnpm/vitest@4.0.0/node_modules/vitest/vitest.mjs",
+   "run"
+  ],
+  "cwd": "/home/dev/work/app-b/packages/api",
+  "started_at": 9000,
+  "cpu_percent": 20.0,
+  "resident": 314572800
+ },
+ {
+  "pid": 204,
+  "parent": 203,
+  "name": "node",
+  "argv": [
+   "node",
+   "/home/dev/work/app-b/node_modules/.pnpm/vitest@4.0.0/node_modules/vitest/dist/workers/forks.js"
+  ],
+  "cwd": "/home/dev/work/app-b/packages/api",
+  "started_at": 10000,
+  "cpu_percent": 90.0,
+  "resident": 262144000
+ },
+ {
+  "pid": 205,
+  "parent": 203,
+  "name": "node",
+  "argv": [
+   "node",
+   "/home/dev/work/app-b/node_modules/.pnpm/vitest@4.0.0/node_modules/vitest/dist/workers/forks.js"
+  ],
+  "cwd": "/home/dev/work/app-b/packages/api",
+  "started_at": 10000,
+  "cpu_percent": 90.0,
+  "resident": 262144000
+ },
+ {
+  "pid": 206,
+  "parent": 203,
+  "name": "node",
+  "argv": [
+   "node",
+   "/home/dev/work/app-b/node_modules/.pnpm/vitest@4.0.0/node_modules/vitest/dist/workers/forks.js"
+  ],
+  "cwd": "/home/dev/work/app-b/packages/api",
+  "started_at": 10000,
+  "cpu_percent": 90.0,
+  "resident": 262144000
+ },
+ {
+  "pid": 207,
+  "parent": 203,
+  "name": "node",
+  "argv": [
+   "node",
+   "/home/dev/work/app-b/node_modules/.pnpm/vitest@4.0.0/node_modules/vitest/dist/workers/forks.js"
+  ],
+  "cwd": "/home/dev/work/app-b/packages/api",
+  "started_at": 10000,
+  "cpu_percent": 90.0,
+  "resident": 262144000
+ },
+ {
+  "pid": 208,
+  "parent": 203,
+  "name": "node",
+  "argv": [
+   "node",
+   "/home/dev/work/app-b/node_modules/.pnpm/vitest@4.0.0/node_modules/vitest/dist/workers/forks.js"
+  ],
+  "cwd": "/home/dev/work/app-b/packages/api",
+  "started_at": 10000,
+  "cpu_percent": 90.0,
+  "resident": 262144000
+ },
+ {
+  "pid": 209,
+  "parent": 203,
+  "name": "node",
+  "argv": [
+   "node",
+   "/home/dev/work/app-b/node_modules/.pnpm/vitest@4.0.0/node_modules/vitest/dist/workers/forks.js"
+  ],
+  "cwd": "/home/dev/work/app-b/packages/api",
+  "started_at": 10000,
+  "cpu_percent": 90.0,
+  "resident": 262144000
+ },
+ {
+  "pid": 210,
+  "parent": 203,
+  "name": "node",
+  "argv": [
+   "node",
+   "/home/dev/work/app-b/node_modules/.pnpm/vitest@4.0.0/node_modules/vitest/dist/workers/forks.js"
+  ],
+  "cwd": "/home/dev/work/app-b/packages/api",
+  "started_at": 10000,
+  "cpu_percent": 90.0,
+  "resident": 262144000
+ },
+ {
+  "pid": 211,
+  "parent": 203,
+  "name": "node",
+  "argv": [
+   "node",
+   "/home/dev/work/app-b/node_modules/.pnpm/vitest@4.0.0/node_modules/vitest/dist/workers/forks.js"
+  ],
+  "cwd": "/home/dev/work/app-b/packages/api",
+  "started_at": 10000,
+  "cpu_percent": 90.0,
+  "resident": 262144000
+ },
+ {
+  "pid": 212,
+  "parent": 203,
+  "name": "node",
+  "argv": [
+   "node",
+   "/home/dev/work/app-b/node_modules/.pnpm/vitest@4.0.0/node_modules/vitest/dist/workers/forks.js"
+  ],
+  "cwd": "/home/dev/work/app-b/packages/api",
+  "started_at": 10000,
+  "cpu_percent": 90.0,
+  "resident": 262144000
+ },
+ {
+  "pid": 213,
+  "parent": 203,
+  "name": "esbuild",
+  "argv": [
+   "/home/dev/work/app-b/node_modules/@esbuild/darwin-arm64/bin/esbuild",
+   "--service=0.25.0",
+   "--ping"
+  ],
+  "cwd": "/home/dev/work/app-b/packages/api",
+  "started_at": 10000,
+  "cpu_percent": 1.0,
+  "resident": 15728640
+ },
+ {
+  "pid": 214,
+  "parent": 200,
+  "name": "vim",
+  "argv": [
+   "vim",
+   "vitest.config.ts"
+  ],
+  "cwd": "/home/dev/work/app-b/packages/api",
+  "started_at": 9500,
+  "cpu_percent": 0.0,
+  "resident": 8388608
+ },
+ {
+  "pid": 300,
+  "parent": 90,
+  "name": "zsh",
+  "argv": [
+   "-zsh"
+  ],
+  "cwd": "/home/dev/work/app-a",
+  "started_at": 11000,
+  "cpu_percent": 0.0,
+  "resident": 10485760
+ },
+ {
+  "pid": 301,
+  "parent": 300,
+  "name": "cargo",
+  "argv": [
+   "cargo",
+   "build"
+  ],
+  "cwd": "/home/dev/work/app-a",
+  "started_at": 12000,
+  "cpu_percent": 5.0,
+  "resident": 83886080
+ },
+ {
+  "pid": 302,
+  "parent": 301,
+  "name": "rustc",
+  "argv": [
+   "rustc",
+   "--crate-name",
+   "app"
+  ],
+  "cwd": "/home/dev/work/app-a",
+  "started_at": 12500,
+  "cpu_percent": 100.0,
+  "resident": 524288000
+ },
+ {
+  "pid": 303,
+  "parent": 300,
+  "name": "top",
+  "argv": [
+   "top"
+  ],
+  "cwd": "/home/dev/work/app-a",
+  "started_at": 11500,
+  "cpu_percent": 2.0,
+  "resident": 4194304
+ },
+ {
+  "pid": 400,
+  "parent": 90,
+  "name": "claude",
+  "argv": [
+   "claude"
+  ],
+  "cwd": "/home/dev/work/app-c",
+  "started_at": 50000,
+  "cpu_percent": 1.0,
+  "resident": 314572800
+ },
+ {
+  "pid": 401,
+  "parent": 400,
+  "name": "node",
+  "argv": [
+   "node",
+   "server.js"
+  ],
+  "cwd": "/home/dev/work/app-c",
+  "started_at": 20000,
+  "cpu_percent": 3.0,
+  "resident": 94371840
+ },
+ {
+  "pid": 402,
+  "parent": 401,
+  "name": "node",
+  "argv": [
+   "node",
+   "worker.js"
+  ],
+  "cwd": "/home/dev/work/app-c",
+  "started_at": 21000,
+  "cpu_percent": 3.0,
+  "resident": 94371840
+ },
+ {
+  "pid": 403,
+  "parent": 400,
+  "name": "zsh",
+  "argv": [
+   "/bin/zsh",
+   "-c",
+   "git status"
+  ],
+  "cwd": "/home/dev/work/app-c",
+  "started_at": 60000,
+  "cpu_percent": 0.0,
+  "resident": 3145728
+ },
+ {
+  "pid": 500,
+  "parent": 9999,
+  "name": "python3",
+  "argv": [
+   "python3",
+   "-m",
+   "http.server"
+  ],
+  "cwd": "/tmp",
+  "started_at": 30000,
+  "cpu_percent": 0.1,
+  "resident": 20971520
+ }
+]

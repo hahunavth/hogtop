@@ -1,0 +1,40 @@
+{
+ "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+ "name": "/demo-postgres-1",
+ "read": "2026-11-28T09:34:56.468164463Z",
+ "cpu_stats": {
+  "cpu_usage": {
+   "total_usage": 437820997000,
+   "usage_in_kernelmode": 197318040000,
+   "usage_in_usermode": 240502957000
+  },
+  "system_cpu_usage": 770604270000000,
+  "online_cpus": 10
+ },
+ "precpu_stats": {
+  "cpu_usage": {
+   "total_usage": 0
+  },
+  "throttling_data": {
+   "periods": 0,
+   "throttled_periods": 0,
+   "throttled_time": 0
+  }
+ },
+ "memory_stats": {
+  "usage": 45367296,
+  "stats": {
+   "active_anon": 24440832,
+   "anon": 8761344,
+   "file": 35577856,
+   "inactive_anon": 610304,
+   "inactive_file": 17403904,
+   "shmem": 16269312
+  },
+  "limit": 12599472128
+ },
+ "pids_stats": {
+  "current": 11,
+  "limit": 18446744073709551615
+ }
+}

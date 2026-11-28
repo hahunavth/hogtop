@@ -79,6 +79,8 @@ Worktree    git top-level folder of a process cwd or of a Compose working_dir
 Workload    the processes and containers of one command or one Compose project,
               with one Owner and one label (vitest, playwright, cargo, compose:<project>)
 Sample      CPU, resident memory, and process count of one Workload at one time
+Snapshot    the Machine, every Workload, one share per agent session for its
+              processes outside workloads, and one unowned share
 Holder      pool, budget points, Owner, label, since, liveness rule
 Waiter      ticket, pool, points, Owner, place in line, since
               (the Owner decides the class: person or agent)
@@ -130,9 +132,14 @@ Two shapes were considered.
 hogtop uses the second shape.
 
 - The agent of a process is the nearest ancestor whose executable name is in a table of agent kinds. The table is data, so a new agent is one row.
+- The name of a process is the file name of its `argv[0]`, not of its executable. A multi-call binary keeps its executable: Claude Code runs its bundled grep as the `claude` executable with `argv[0]` set to `ugrep`, and that grep is not an agent. When an interpreter runs a script, the script's file name counts too, so `node /usr/local/bin/codex` is a Codex session.
+- A parent counts only when it started no later than its child. A pid that was reused after its process died therefore adopts no older process.
 - The worktree of a process is the nearest folder at or above its cwd that has a `.git` file or folder. Results are cached by folder.
-- The Docker socket comes from `DOCKER_HOST`, then from the current Docker context, then from the default socket paths.
-- A Workload is the process tree under one heavy command, or the containers of one Compose project. A process that matches no heavy command counts toward its agent session only.
+- The Docker socket comes from `DOCKER_HOST`, then from the current Docker context, then from the default socket paths. An endpoint that is not a Unix socket, such as `tcp://` or `ssh://`, is skipped, because hogtop observes this machine.
+- A Workload is the process tree under the topmost heavy command below an agent, or the containers of one Compose project. A process that matches no heavy command counts toward its agent session, or toward the unowned share when it has no agent ancestor.
+- A Compose project is up since its earliest running container's `State.StartedAt`. `Created` stays at the first `up`, so a stack that restarted would look older than it is.
+- A container's CPU percent comes from two one-shot stats reads, because a one-shot read has no previous CPU counter. Its memory leaves out the inactive page cache, as `docker stats` does.
+- On macOS, the containers' memory is also part of the Docker VM's process, which is in the unowned share. Each process and container is still counted once, but memory totals across the two overlap.
 
 ## Code layout
 

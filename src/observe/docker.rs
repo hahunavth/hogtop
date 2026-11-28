@@ -1,0 +1,313 @@
+//! Containers from the Docker Engine API over its Unix socket.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use anyhow::Context;
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+
+use crate::model::{Bytes, ComposeProject, ContainerId, DockerVm, UnixMillis};
+
+use super::http;
+
+const PROJECT_LABEL: &str = "com.docker.compose.project";
+const WORKING_DIR_LABEL: &str = "com.docker.compose.project.working_dir";
+
+/// A running container as one sample sees it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Container {
+    pub id: ContainerId,
+    pub project: Option<ComposeProject>,
+    /// The folder `docker compose` ran in, on the host.
+    pub working_dir: Option<PathBuf>,
+    /// When it last started (`State.StartedAt`), or when it was created if the
+    /// engine did not say.
+    pub started_at: UnixMillis,
+    /// Percent of one core since the previous read; 0 on the first read.
+    pub cpu_percent: f32,
+    pub resident: Bytes,
+    /// Processes inside the container.
+    pub processes: u32,
+}
+
+/// Where to look for the engine's socket, in order: `DOCKER_HOST`, the current
+/// Docker context, then the default paths of OrbStack, Docker Desktop and
+/// Linux. An endpoint that is not a Unix socket (`tcp://`, `ssh://`) is
+/// skipped, because hogtop observes this machine.
+pub fn socket_candidates(
+    docker_host: Option<&str>,
+    docker_config: &Path,
+    home: &Path,
+) -> Vec<PathBuf> {
+    let mut candidates: Vec<PathBuf> = docker_host
+        .and_then(unix_path)
+        .into_iter()
+        .chain(context_socket(docker_config))
+        .collect();
+    candidates.extend([
+        home.join(".orbstack/run/docker.sock"),
+        home.join(".docker/run/docker.sock"),
+        PathBuf::from("/var/run/docker.sock"),
+    ]);
+    candidates
+}
+
+/// The candidates of this process's environment.
+pub fn default_socket_candidates() -> Vec<PathBuf> {
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    let docker_config = std::env::var_os("DOCKER_CONFIG")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".docker"));
+    let docker_host = std::env::var("DOCKER_HOST").ok();
+    socket_candidates(docker_host.as_deref(), &docker_config, &home)
+}
+
+/// The first candidate that exists.
+pub fn find_socket(candidates: &[PathBuf]) -> Result<PathBuf, String> {
+    candidates
+        .iter()
+        .find(|candidate| candidate.exists())
+        .cloned()
+        .ok_or_else(|| {
+            let tried: Vec<String> = candidates
+                .iter()
+                .map(|candidate| candidate.display().to_string())
+                .collect();
+            format!("no Docker socket at {}", tried.join(", "))
+        })
+}
+
+fn unix_path(host: &str) -> Option<PathBuf> {
+    host.strip_prefix("unix://").map(PathBuf::from)
+}
+
+/// The socket of `currentContext` in `config.json`, from the context's
+/// `meta.json`, which lives in a folder named by the SHA-256 of the context name.
+fn context_socket(docker_config: &Path) -> Option<PathBuf> {
+    #[derive(Deserialize)]
+    struct Config {
+        #[serde(rename = "currentContext")]
+        current_context: Option<String>,
+    }
+    #[derive(Deserialize)]
+    struct Meta {
+        #[serde(rename = "Endpoints")]
+        endpoints: HashMap<String, Endpoint>,
+    }
+    #[derive(Deserialize)]
+    struct Endpoint {
+        #[serde(rename = "Host")]
+        host: Option<String>,
+    }
+
+    let config: Config =
+        serde_json::from_slice(&std::fs::read(docker_config.join("config.json")).ok()?).ok()?;
+    let name = config.current_context.filter(|name| name != "default")?;
+    let digest: String = Sha256::digest(name.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let meta_path = docker_config
+        .join("contexts/meta")
+        .join(digest)
+        .join("meta.json");
+    let meta: Meta = serde_json::from_slice(&std::fs::read(meta_path).ok()?).ok()?;
+    unix_path(meta.endpoints.get("docker")?.host.as_deref()?)
+}
+
+/// Parses `GET /containers/json`.
+pub fn parse_containers(body: &[u8]) -> anyhow::Result<Vec<Container>> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "PascalCase")]
+    struct Listed {
+        id: String,
+        #[serde(default)]
+        labels: Option<HashMap<String, String>>,
+        created: u64,
+    }
+    let listed: Vec<Listed> = serde_json::from_slice(body).context("parsing /containers/json")?;
+    Ok(listed
+        .into_iter()
+        .map(|listed| {
+            let mut labels = listed.labels.unwrap_or_default();
+            Container {
+                id: ContainerId(listed.id),
+                project: labels.remove(PROJECT_LABEL).map(ComposeProject),
+                working_dir: labels.remove(WORKING_DIR_LABEL).map(PathBuf::from),
+                started_at: UnixMillis(listed.created * 1000),
+                cpu_percent: 0.0,
+                resident: Bytes(0),
+                processes: 0,
+            }
+        })
+        .collect())
+}
+
+/// One container's counters from `GET /containers/{id}/stats?stream=false&one-shot=true`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stats {
+    /// CPU time used since the container started.
+    pub cpu_total: Duration,
+    /// Memory use without the inactive page cache, as `docker stats` shows it.
+    pub resident: Bytes,
+    pub processes: u32,
+}
+
+pub fn parse_stats(body: &[u8]) -> anyhow::Result<Stats> {
+    #[derive(Deserialize)]
+    struct Raw {
+        cpu_stats: CpuStats,
+        memory_stats: MemoryStats,
+        #[serde(default)]
+        pids_stats: PidsStats,
+    }
+    #[derive(Deserialize)]
+    struct CpuStats {
+        cpu_usage: CpuUsage,
+    }
+    #[derive(Deserialize)]
+    struct CpuUsage {
+        total_usage: u64,
+    }
+    #[derive(Deserialize)]
+    struct MemoryStats {
+        #[serde(default)]
+        usage: u64,
+        #[serde(default)]
+        stats: HashMap<String, u64>,
+    }
+    #[derive(Deserialize, Default)]
+    struct PidsStats {
+        #[serde(default)]
+        current: u32,
+    }
+    let raw: Raw = serde_json::from_slice(body).context("parsing container stats")?;
+    // cgroup v2 names it inactive_file, cgroup v1 total_inactive_file.
+    let inactive = ["inactive_file", "total_inactive_file"]
+        .iter()
+        .find_map(|key| raw.memory_stats.stats.get(*key))
+        .copied()
+        .unwrap_or(0);
+    Ok(Stats {
+        cpu_total: Duration::from_nanos(raw.cpu_stats.cpu_usage.total_usage),
+        resident: Bytes(raw.memory_stats.usage.saturating_sub(inactive)),
+        processes: raw.pids_stats.current,
+    })
+}
+
+/// Percent of one core between two reads of a container's counters.
+pub fn cpu_percent(before: Duration, after: Duration, elapsed: Duration) -> f32 {
+    if elapsed.is_zero() {
+        return 0.0;
+    }
+    (after.saturating_sub(before).as_secs_f64() / elapsed.as_secs_f64() * 100.0) as f32
+}
+
+/// Parses `GET /containers/{id}/json` into the time the container last started.
+pub fn parse_started_at(body: &[u8]) -> anyhow::Result<UnixMillis> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "PascalCase")]
+    struct Inspect {
+        state: State,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "PascalCase")]
+    struct State {
+        started_at: String,
+    }
+    let inspect: Inspect = serde_json::from_slice(body).context("parsing container inspect")?;
+    parse_utc(&inspect.state.started_at)
+        .with_context(|| format!("bad StartedAt {:?}", inspect.state.started_at))
+}
+
+/// Parses the engine's UTC timestamps, `2026-11-27T11:55:56.76605371Z`.
+fn parse_utc(text: &str) -> Option<UnixMillis> {
+    let (date, time) = text.strip_suffix('Z')?.split_once('T')?;
+    let mut date = date.splitn(3, '-').map(str::parse::<i64>);
+    let (year, month, day) = (date.next()?.ok()?, date.next()?.ok()?, date.next()?.ok()?);
+    let (clock, fraction) = time.split_once('.').unwrap_or((time, "0"));
+    let mut clock = clock.splitn(3, ':').map(str::parse::<i64>);
+    let (hour, minute, second) = (
+        clock.next()?.ok()?,
+        clock.next()?.ok()?,
+        clock.next()?.ok()?,
+    );
+    let millis: i64 = format!("{fraction:0<3}")[..3].parse().ok()?;
+    // Days from 1970-01-01 to the civil date (Howard Hinnant's days_from_civil).
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year.div_euclid(400);
+    let year_of_era = year - era * 400;
+    let day_of_year = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    let days = era * 146_097 + day_of_era - 719_468;
+    let seconds = days * 86_400 + hour * 3_600 + minute * 60 + second;
+    u64::try_from(seconds * 1000 + millis).ok().map(UnixMillis)
+}
+
+/// Parses `GET /info` into the limits of the engine's VM.
+pub fn parse_info(body: &[u8]) -> anyhow::Result<DockerVm> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "PascalCase")]
+    struct Info {
+        #[serde(rename = "NCPU")]
+        ncpu: u32,
+        mem_total: u64,
+    }
+    let info: Info = serde_json::from_slice(body).context("parsing /info")?;
+    Ok(DockerVm {
+        cpus: info.ncpu,
+        memory: Bytes(info.mem_total),
+    })
+}
+
+/// Reads the engine, keeping each container's CPU counter between reads.
+#[derive(Default)]
+pub struct DockerReader {
+    previous: HashMap<ContainerId, (Instant, Duration)>,
+    /// A container keeps its start time while it stays in the list.
+    started: HashMap<ContainerId, UnixMillis>,
+}
+
+impl DockerReader {
+    /// The engine's VM limits and its running containers with their use.
+    pub fn read(&mut self, socket: &Path) -> anyhow::Result<(DockerVm, Vec<Container>)> {
+        let vm = parse_info(&http::get(socket, "/info")?)?;
+        let mut containers = parse_containers(&http::get(socket, "/containers/json")?)?;
+        let mut seen = HashMap::new();
+        let mut started = HashMap::new();
+        for container in &mut containers {
+            let start = match self.started.get(&container.id) {
+                Some(start) => Some(*start),
+                None => http::get(socket, &format!("/containers/{}/json", container.id.0))
+                    .and_then(|body| parse_started_at(&body))
+                    .ok(),
+            };
+            if let Some(start) = start {
+                container.started_at = start;
+                started.insert(container.id.clone(), start);
+            }
+            let path = format!(
+                "/containers/{}/stats?stream=false&one-shot=true",
+                container.id.0
+            );
+            // A container that stopped between the list and its stats has no use to count.
+            let Ok(stats) = http::get(socket, &path).and_then(|body| parse_stats(&body)) else {
+                continue;
+            };
+            let now = Instant::now();
+            if let Some((then, before)) = self.previous.get(&container.id) {
+                container.cpu_percent = cpu_percent(*before, stats.cpu_total, now - *then);
+            }
+            container.resident = stats.resident;
+            container.processes = stats.processes;
+            seen.insert(container.id.clone(), (now, stats.cpu_total));
+        }
+        self.previous = seen;
+        self.started = started;
+        Ok((vm, containers))
+    }
+}

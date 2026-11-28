@@ -1,0 +1,14 @@
+HTTP/1.1 200 OK
+Api-Version: 1.56
+Content-Type: application/json
+Server: Docker/29.8.2 (linux)
+Transfer-Encoding: chunked
+
+2bc
+[{"Id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "Names": ["/demo-postgres-1"], "Image": "postgres:18-alpine", "Command": "docker-entrypoint.sh postgres", "Created": 1795700000, "Labels": {"com.docker.compose.project": "demo", "com.docker.compose.project.working_dir": "/home/dev/work/app-a/infra", "com.docker.compose.project.config_files": "/home/dev/work/app-a/infra/compose.yml", "com.docker.compose.service": "postgres", "com.docker.compose.oneoff": "False"}, "State": "running", "Status": "Up 21 hours (healthy)"}, {"Id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "Names": ["/demo-redis-1"], "Image": "redis:8-alpine", "Command": "docker-ent
+1;name=value
+r
+33c
+ypoint.sh", "Created": 1795700000, "Labels": {"com.docker.compose.project": "demo", "com.docker.compose.project.working_dir": "/home/dev/work/app-a/infra", "com.docker.compose.project.config_files": "/home/dev/work/app-a/infra/compose.yml", "com.docker.compose.service": "redis", "com.docker.compose.oneoff": "False"}, "State": "running", "Status": "Up 21 hours (healthy)"}, {"Id": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", "Names": ["/scratch"], "Image": "alpine:3", "Command": "sleep infinity", "Created": 1795790000, "Labels": {}, "State": "running", "Status": "Up 3 minutes"}, {"Id": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", "Names": ["/old-tool"], "Image": "busybox", "Command": "sh", "Created": 1795790000, "Labels": null, "State": "running", "Status": "Up 3 minutes"}]
+0
+

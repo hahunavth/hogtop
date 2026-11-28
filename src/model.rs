@@ -93,10 +93,10 @@ pub struct Worktree {
     pub root: PathBuf,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct ComposeProject(pub String);
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct ContainerId(pub String);
 
 /// The processes and containers of one heavy command or one Compose project.
@@ -104,8 +104,48 @@ pub struct ContainerId(pub String);
 pub struct Workload {
     pub owner: Owner,
     pub label: Label,
+    /// Start of the root process, or the earliest start of the project's running containers.
+    /// With a low `sample.cpu_percent`, it tells the view a stack is idle.
+    pub since: UnixMillis,
+    pub members: Vec<Member>,
+    /// `processes` is the worker fan-out: every process of the command, or every
+    /// process inside the project's containers.
+    pub sample: Sample,
+}
+
+/// One sample of the machine. Each process and each container is a member of
+/// exactly one workload, one session share, or the unowned share.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Snapshot {
+    pub at: UnixMillis,
+    pub machine: Machine,
+    pub docker: DockerReach,
+    pub workloads: Vec<Workload>,
+    /// Per agent session, its processes that are in no workload.
+    pub sessions: Vec<Share>,
+    /// Processes with no agent ancestor and in no workload, and containers of no
+    /// Compose project. Its owner is empty.
+    pub unowned: Share,
+}
+
+/// Use outside every workload, by one owner.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Share {
+    pub owner: Owner,
     pub members: Vec<Member>,
     pub sample: Sample,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DockerReach {
+    Reached {
+        socket: PathBuf,
+    },
+    /// The sample has no containers; the reason says which sockets were tried.
+    NotReached {
+        reason: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -116,7 +156,7 @@ pub enum Label {
     Compose(ComposeProject),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Member {
     Process(Pid),
