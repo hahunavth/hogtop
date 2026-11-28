@@ -63,6 +63,16 @@ pub enum Turn {
     Waiting,
 }
 
+/// How a wait ended.
+pub enum Waited {
+    Admitted(Place, Share),
+    /// `--max-wait` ran out. A call with the same owner, folder and command
+    /// takes the place back until then.
+    Kept {
+        until: UnixMillis,
+    },
+}
+
 /// The points a holder took, out of the budget it was admitted against.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Share {
@@ -138,15 +148,14 @@ impl Queue {
         self.pass(&locked, &snapshot, place, now())
     }
 
-    /// For a waiter at `--max-wait`: the place, when a last pass let it in.
-    /// Otherwise its record is kept, unlocked, for `KEEP_PLACE_FOR`, and the
-    /// answer is `None`.
-    pub fn give_up(&self, mut place: Place) -> anyhow::Result<Option<(Place, Share)>> {
+    /// For a waiter at `--max-wait`: admitted, when a last pass let it in.
+    /// Otherwise its record is kept, unlocked, for `KEEP_PLACE_FOR`.
+    pub fn give_up(&self, mut place: Place) -> anyhow::Result<Waited> {
         let locked = self.home.lock()?;
         let now = now();
         let snapshot = locked.read()?;
         if let Turn::Admitted(share) = self.pass(&locked, &snapshot, &mut place, now)? {
-            return Ok(Some((place, share)));
+            return Ok(Waited::Admitted(place, share));
         }
         let Some(waiter) = snapshot.waiter(place.ticket) else {
             bail!("the queue lost ticket {}", place.ticket.0)
@@ -156,7 +165,7 @@ impl Queue {
             state: WaitState::Kept { until },
             ..waiter.clone()
         }))?;
-        Ok(None)
+        Ok(Waited::Kept { until })
     }
 
     /// Drops the dead records, and turns the caller's record into a holder

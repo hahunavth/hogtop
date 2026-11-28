@@ -14,8 +14,9 @@ use rustix::io::{FdFlags, fcntl_setfd};
 
 use crate::cli::RunRequest;
 use crate::model::BudgetPoints;
+use crate::model::UnixMillis;
 use crate::observe::current_owner;
-use crate::queue::{Home, Place, Queue, Request, Share, Turn};
+use crate::queue::{Home, Queue, Request, Turn, Waited};
 
 /// Marks a process that runs inside a held slot. Its value is
 /// `<ticket>:<fd>`, the descriptor of the slot's locked record file.
@@ -68,8 +69,17 @@ fn wrap(request: RunRequest) -> anyhow::Result<ExitCode> {
             .map(|word| word.to_string_lossy().into_owned())
             .collect(),
     };
-    let Some((place, share)) = wait(&queue, &queued, request.max_wait)? else {
-        return Ok(ExitCode::from(EXIT_MAX_WAIT));
+    let started = Instant::now();
+    let (place, share) = match wait(&queue, &queued, request.max_wait)? {
+        Waited::Admitted(place, share) => (place, share),
+        Waited::Kept { until } => {
+            eprintln!(
+                "hogtop: gave up after waiting {} s (exit {EXIT_MAX_WAIT}); the same command keeps its place in line until {}",
+                started.elapsed().as_secs(),
+                clock_time(until),
+            );
+            return Ok(ExitCode::from(EXIT_MAX_WAIT));
+        }
     };
 
     let cpus = (cores * u64::from(share.points.0) / u64::from(share.budget.0)).max(1);
@@ -111,18 +121,13 @@ fn budget(cores: u64) -> anyhow::Result<BudgetPoints> {
     }
 }
 
-/// `None` when `max_wait` ran out first; the queue then keeps the place.
-fn wait(
-    queue: &Queue,
-    request: &Request,
-    max_wait: Option<Duration>,
-) -> anyhow::Result<Option<(Place, Share)>> {
+fn wait(queue: &Queue, request: &Request, max_wait: Option<Duration>) -> anyhow::Result<Waited> {
     let deadline = max_wait.map(|wait| Instant::now() + wait);
     let (mut place, mut turn) = queue.join(request)?;
     let mut pause = FIRST_POLL;
     loop {
         if let Turn::Admitted(share) = turn {
-            return Ok(Some((place, share)));
+            return Ok(Waited::Admitted(place, share));
         }
         let mut sleep = pause;
         if let Some(deadline) = deadline {
@@ -289,6 +294,18 @@ fn die_by(signal: c_int) -> ExitCode {
         libc::raise(signal);
     }
     ExitCode::from(128 + signal as u8)
+}
+
+/// `14:03:05` in the local time zone.
+fn clock_time(at: UnixMillis) -> String {
+    let seconds = (at.0 / 1000) as libc::time_t;
+    // SAFETY: localtime_r only reads `seconds` and writes `local`.
+    let mut local: libc::tm = unsafe { mem::zeroed() };
+    unsafe { libc::localtime_r(&seconds, &mut local) };
+    format!(
+        "{:02}:{:02}:{:02}",
+        local.tm_hour, local.tm_min, local.tm_sec
+    )
 }
 
 /// The codes of `env` and `timeout`: 127 when the program is not found, 126

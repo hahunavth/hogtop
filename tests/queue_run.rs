@@ -23,8 +23,10 @@ fn max_wait_exits_75_and_a_later_call_keeps_its_place() {
     queue.wait_for_file("a.started");
 
     let b = ["--max-wait", "0", "--", "sh", "-c", "echo b >> order"];
-    let gave_up = status(&mut queue.hogtop(&b));
-    assert_eq!(gave_up.code(), Some(75));
+    let gave_up = output(&mut queue.hogtop(&b));
+    assert_eq!(gave_up.status.code(), Some(75));
+    let said = String::from_utf8_lossy(&gave_up.stderr);
+    assert!(said.contains("keeps its place in line until"), "{said}");
 
     let mut c = queue
         .hogtop(&["--", "sh", "-c", "echo c >> order"])
