@@ -1,0 +1,82 @@
+//! Prints a real sample of this machine. Run with
+//! `cargo test --test observe_live -- --ignored --nocapture`.
+
+use std::time::Instant;
+
+use hogtop::model::{Label, Owner};
+use hogtop::observe;
+
+fn owner(owner: &Owner) -> String {
+    let agent = owner.agent.as_ref().map_or("-".to_owned(), |agent| {
+        format!("{:?} pid {}", agent.kind, agent.pid.0)
+    });
+    let worktree = owner.worktree.as_ref().map_or("-".to_owned(), |worktree| {
+        worktree.root.display().to_string()
+    });
+    format!("{agent} @ {worktree}")
+}
+
+fn mib(bytes: u64) -> u64 {
+    bytes / (1024 * 1024)
+}
+
+#[test]
+#[ignore = "reads the real machine"]
+fn prints_a_real_snapshot() {
+    let started = Instant::now();
+    let snapshot = observe::sample().unwrap();
+    let took = started.elapsed();
+    let machine = &snapshot.machine;
+    println!("sample took {took:?}");
+    println!(
+        "cores {}P+{}E, memory {}/{} MiB, swap {}/{} MiB, docker vm {:?}",
+        machine.cores.performance,
+        machine.cores.efficiency,
+        mib(machine.memory.used.0),
+        mib(machine.memory.total.0),
+        mib(machine.swap.used.0),
+        mib(machine.swap.total.0),
+        machine.docker_vm
+    );
+    println!("docker {:?}", snapshot.docker);
+    println!("\nworkloads");
+    for workload in &snapshot.workloads {
+        let label = match &workload.label {
+            Label::Command(name) => name.clone(),
+            Label::Compose(project) => format!("compose:{}", project.0),
+        };
+        let age_h = (snapshot.at.0 - workload.since.0) / 3_600_000;
+        println!(
+            "  {label:<16} cpu {:>6.1}% rss {:>6} MiB procs {:>3} up {age_h} h  {}",
+            workload.sample.cpu_percent,
+            mib(workload.sample.resident.0),
+            workload.sample.processes,
+            owner(&workload.owner)
+        );
+    }
+    println!("\nagent sessions (processes outside workloads)");
+    for share in &snapshot.sessions {
+        println!(
+            "  cpu {:>6.1}% rss {:>6} MiB procs {:>3}  {}",
+            share.sample.cpu_percent,
+            mib(share.sample.resident.0),
+            share.sample.processes,
+            owner(&share.owner)
+        );
+    }
+    let unowned = &snapshot.unowned.sample;
+    println!(
+        "\nunowned cpu {:.1}% rss {} MiB procs {} members {}",
+        unowned.cpu_percent,
+        mib(unowned.resident.0),
+        unowned.processes,
+        snapshot.unowned.members.len()
+    );
+    let started = Instant::now();
+    let me = observe::current_owner();
+    println!(
+        "\ncurrent_owner took {:?}: {}",
+        started.elapsed(),
+        owner(&me)
+    );
+}
