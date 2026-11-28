@@ -140,7 +140,7 @@ hogtop uses the second shape.
 - The Docker socket comes from `DOCKER_HOST`, then from the current Docker context, then from the default socket paths. An endpoint that is not a Unix socket, such as `tcp://` or `ssh://`, is skipped, because hogtop observes this machine.
 - A Workload is the process tree under the topmost heavy command below an agent, or the containers of one Compose project. A process that matches no heavy command counts toward its agent session, or toward the unowned share when it has no agent ancestor.
 - A Compose project is up since its earliest running container's `State.StartedAt`. `Created` stays at the first `up`, so a stack that restarted would look older than it is.
-- A container's CPU percent comes from two one-shot stats reads, because a one-shot read has no previous CPU counter. Its memory leaves out the inactive page cache, as `docker stats` does.
+- A container's CPU percent comes from two one-shot stats reads, because a one-shot read has no previous CPU counter. The time between them is the difference of the two bodies' `read` timestamps, not of the times the responses arrived, so a slow answer does not dilute the percent. An engine that ignores `one-shot` sends its own previous reading as `precpu_stats` at `preread`, and that reading counts when hogtop has no earlier one. A container's memory leaves out the inactive page cache, as `docker stats` does.
 - On macOS, the containers' memory is also part of the Docker VM's process, which is in the unowned share. Each process and container is still counted once, but memory totals across the two overlap.
 
 ## Code layout

@@ -15,8 +15,8 @@ use sysinfo::{ProcessesToUpdate, System};
 pub use agents::{AGENTS, AgentRow, agent_kind};
 pub use attribute::{Attribution, ProcessTable, attribute};
 pub use docker::{
-    Container, DockerReader, Stats, cpu_percent, default_socket_candidates, find_socket,
-    parse_containers, parse_info, parse_started_at, parse_stats, socket_candidates,
+    Container, CpuReading, DockerReader, Stats, cpu_percent, default_socket_candidates,
+    find_socket, parse_containers, parse_info, parse_started_at, parse_stats, socket_candidates,
 };
 pub use heavy::{HEAVY, HeavyRow, Matches, heavy_label};
 pub use process::Proc;

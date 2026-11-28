@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use anyhow::Context;
 use serde::Deserialize;
@@ -147,11 +147,22 @@ pub fn parse_containers(body: &[u8]) -> anyhow::Result<Vec<Container>> {
         .collect())
 }
 
+/// A container's CPU time since it started, and when the engine read it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CpuReading {
+    /// Time since the Unix epoch.
+    pub at: Duration,
+    pub total: Duration,
+}
+
 /// One container's counters from `GET /containers/{id}/stats?stream=false&one-shot=true`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Stats {
-    /// CPU time used since the container started.
-    pub cpu_total: Duration,
+    /// From `cpu_stats` at `read`.
+    pub cpu: CpuReading,
+    /// From `precpu_stats` at `preread`. A one-shot read has none; an engine
+    /// that ignores `one-shot` has one.
+    pub precpu: Option<CpuReading>,
     /// Memory use without the inactive page cache, as `docker stats` shows it.
     pub resident: Bytes,
     pub processes: u32,
@@ -160,7 +171,12 @@ pub struct Stats {
 pub fn parse_stats(body: &[u8]) -> anyhow::Result<Stats> {
     #[derive(Deserialize)]
     struct Raw {
+        read: String,
+        #[serde(default)]
+        preread: String,
         cpu_stats: CpuStats,
+        #[serde(default)]
+        precpu_stats: Option<CpuStats>,
         memory_stats: MemoryStats,
         #[serde(default)]
         pids_stats: PidsStats,
@@ -192,19 +208,30 @@ pub fn parse_stats(body: &[u8]) -> anyhow::Result<Stats> {
         .find_map(|key| raw.memory_stats.stats.get(*key))
         .copied()
         .unwrap_or(0);
+    let at = parse_utc(&raw.read).with_context(|| format!("bad read time {:?}", raw.read))?;
+    let reading = |at: Duration, stats: &CpuStats| CpuReading {
+        at,
+        total: Duration::from_nanos(stats.cpu_usage.total_usage),
+    };
+    // A missing preread is the zero time, year 1, which parse_utc refuses.
+    let precpu = parse_utc(&raw.preread)
+        .zip(raw.precpu_stats.as_ref())
+        .map(|(at, stats)| reading(at, stats));
     Ok(Stats {
-        cpu_total: Duration::from_nanos(raw.cpu_stats.cpu_usage.total_usage),
+        cpu: reading(at, &raw.cpu_stats),
+        precpu,
         resident: Bytes(raw.memory_stats.usage.saturating_sub(inactive)),
         processes: raw.pids_stats.current,
     })
 }
 
-/// Percent of one core between two reads of a container's counters.
-pub fn cpu_percent(before: Duration, after: Duration, elapsed: Duration) -> f32 {
+/// Percent of one core between two readings of a container's counters.
+pub fn cpu_percent(before: CpuReading, after: CpuReading) -> f32 {
+    let elapsed = after.at.saturating_sub(before.at);
     if elapsed.is_zero() {
         return 0.0;
     }
-    (after.saturating_sub(before).as_secs_f64() / elapsed.as_secs_f64() * 100.0) as f32
+    (after.total.saturating_sub(before.total).as_secs_f64() / elapsed.as_secs_f64() * 100.0) as f32
 }
 
 /// Parses `GET /containers/{id}/json` into the time the container last started.
@@ -221,11 +248,13 @@ pub fn parse_started_at(body: &[u8]) -> anyhow::Result<UnixMillis> {
     }
     let inspect: Inspect = serde_json::from_slice(body).context("parsing container inspect")?;
     parse_utc(&inspect.state.started_at)
+        .map(|since_epoch| UnixMillis(since_epoch.as_millis() as u64))
         .with_context(|| format!("bad StartedAt {:?}", inspect.state.started_at))
 }
 
-/// Parses the engine's UTC timestamps, `2026-11-27T11:55:56.76605371Z`.
-fn parse_utc(text: &str) -> Option<UnixMillis> {
+/// Parses the engine's UTC timestamps, `2026-11-27T11:55:56.76605371Z`, into
+/// the time since the Unix epoch. Times before the epoch are `None`.
+fn parse_utc(text: &str) -> Option<Duration> {
     let (date, time) = text.strip_suffix('Z')?.split_once('T')?;
     let mut date = date.splitn(3, '-').map(str::parse::<i64>);
     let (year, month, day) = (date.next()?.ok()?, date.next()?.ok()?, date.next()?.ok()?);
@@ -236,7 +265,7 @@ fn parse_utc(text: &str) -> Option<UnixMillis> {
         clock.next()?.ok()?,
         clock.next()?.ok()?,
     );
-    let millis: i64 = format!("{fraction:0<3}")[..3].parse().ok()?;
+    let nanos: u32 = format!("{fraction:0<9}").get(..9)?.parse().ok()?;
     // Days from 1970-01-01 to the civil date (Howard Hinnant's days_from_civil).
     let year = if month <= 2 { year - 1 } else { year };
     let era = year.div_euclid(400);
@@ -245,7 +274,7 @@ fn parse_utc(text: &str) -> Option<UnixMillis> {
     let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
     let days = era * 146_097 + day_of_era - 719_468;
     let seconds = days * 86_400 + hour * 3_600 + minute * 60 + second;
-    u64::try_from(seconds * 1000 + millis).ok().map(UnixMillis)
+    Some(Duration::new(u64::try_from(seconds).ok()?, nanos))
 }
 
 /// Parses `GET /info` into the limits of the engine's VM.
@@ -267,7 +296,7 @@ pub fn parse_info(body: &[u8]) -> anyhow::Result<DockerVm> {
 /// Reads the engine, keeping each container's CPU counter between reads.
 #[derive(Default)]
 pub struct DockerReader {
-    previous: HashMap<ContainerId, (Instant, Duration)>,
+    previous: HashMap<ContainerId, CpuReading>,
     /// A container keeps its start time while it stays in the list.
     started: HashMap<ContainerId, UnixMillis>,
 }
@@ -298,13 +327,12 @@ impl DockerReader {
             let Ok(stats) = http::get(socket, &path).and_then(|body| parse_stats(&body)) else {
                 continue;
             };
-            let now = Instant::now();
-            if let Some((then, before)) = self.previous.get(&container.id) {
-                container.cpu_percent = cpu_percent(*before, stats.cpu_total, now - *then);
+            if let Some(before) = self.previous.get(&container.id).copied().or(stats.precpu) {
+                container.cpu_percent = cpu_percent(before, stats.cpu);
             }
             container.resident = stats.resident;
             container.processes = stats.processes;
-            seen.insert(container.id.clone(), (now, stats.cpu_total));
+            seen.insert(container.id.clone(), stats.cpu);
         }
         self.previous = seen;
         self.started = started;

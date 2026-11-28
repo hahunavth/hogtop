@@ -3,14 +3,17 @@
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use hogtop::model::{
     Bytes, ComposeProject, ContainerId, DockerVm, Label, Member, Owner, UnixMillis, Worktree,
 };
 use hogtop::observe::http::parse_response;
 use hogtop::observe::{
-    DockerReader, ProcessTable, attribute, cpu_percent, find_socket, parse_containers, parse_stats,
-    socket_candidates,
+    CpuReading, DockerReader, ProcessTable, attribute, cpu_percent, find_socket, parse_containers,
+    parse_stats, socket_candidates,
 };
 use sha2::{Digest, Sha256};
 
@@ -79,22 +82,18 @@ fn memory_leaves_out_the_inactive_page_cache() {
 }
 
 #[test]
-fn cpu_percent_is_cpu_time_over_wall_time() {
-    use std::time::Duration;
-    let percent = cpu_percent(
-        Duration::from_millis(1_000),
-        Duration::from_millis(1_500),
-        Duration::from_millis(250),
-    );
-    assert_eq!(percent, 200.0);
-    assert_eq!(
-        cpu_percent(Duration::ZERO, Duration::ZERO, Duration::ZERO),
-        0.0
-    );
+fn cpu_percent_is_cpu_time_over_the_engines_read_times() {
+    let reading = |at_ms, total_ms| CpuReading {
+        at: Duration::from_millis(at_ms),
+        total: Duration::from_millis(total_ms),
+    };
+    assert_eq!(cpu_percent(reading(0, 1_000), reading(250, 1_500)), 200.0);
+    assert_eq!(cpu_percent(reading(0, 0), reading(0, 0)), 0.0);
 }
 
-/// Serves recorded responses on a Unix socket, one request per connection.
-fn fake_engine(folder: &Path) -> PathBuf {
+/// Answers each GET on a Unix socket with what `respond` returns for its
+/// path, one request per connection.
+fn engine(folder: &Path, respond: impl Fn(&str) -> Vec<u8> + Send + 'static) -> PathBuf {
     let socket = folder.join("docker.sock");
     let listener = UnixListener::bind(&socket).unwrap();
     std::thread::spawn(move || {
@@ -110,35 +109,101 @@ fn fake_engine(folder: &Path) -> PathBuf {
                     break;
                 }
             }
-            let path = request_line.split(' ').nth(1).unwrap().to_owned();
-            let json = |body: &[u8]| {
-                let mut response = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
-                    body.len()
-                )
-                .into_bytes();
-                response.extend_from_slice(body);
-                response
-            };
-            let response = if path == "/info" {
-                INFO_HTTP.to_vec()
-            } else if path == "/containers/json" {
-                CONTAINERS_HTTP.to_vec()
-            } else if path.contains("/stats?") {
-                json(STATS_JSON)
-            } else if path.starts_with(&format!("/containers/{}", id('a').0)) {
-                json(br#"{"State":{"Status":"running","StartedAt":"2026-11-27T11:55:56.76605371Z"}}"#)
-            } else if path.starts_with(&format!("/containers/{}", id('b').0)) {
-                json(br#"{"State":{"Status":"running","StartedAt":"2026-11-27T11:50:00Z"}}"#)
-            } else if path.starts_with("/containers/") {
-                json(br#"{"State":{"Status":"running","StartedAt":"2026-11-28T09:00:00Z"}}"#)
-            } else {
-                b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_vec()
-            };
-            stream.write_all(&response).unwrap();
+            let path = request_line.split(' ').nth(1).unwrap();
+            let _ = stream.write_all(&respond(path));
         }
     });
     socket
+}
+
+fn json(body: &[u8]) -> Vec<u8> {
+    let mut response = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+        body.len()
+    )
+    .into_bytes();
+    response.extend_from_slice(body);
+    response
+}
+
+/// Serves the recorded responses.
+fn fake_engine(folder: &Path) -> PathBuf {
+    engine(folder, |path| {
+        if path == "/info" {
+            INFO_HTTP.to_vec()
+        } else if path == "/containers/json" {
+            CONTAINERS_HTTP.to_vec()
+        } else if path.contains("/stats?") {
+            json(STATS_JSON)
+        } else if path.starts_with(&format!("/containers/{}", id('a').0)) {
+            json(br#"{"State":{"Status":"running","StartedAt":"2026-11-27T11:55:56.76605371Z"}}"#)
+        } else if path.starts_with(&format!("/containers/{}", id('b').0)) {
+            json(br#"{"State":{"Status":"running","StartedAt":"2026-11-27T11:50:00Z"}}"#)
+        } else if path.starts_with("/containers/") {
+            json(br#"{"State":{"Status":"running","StartedAt":"2026-11-28T09:00:00Z"}}"#)
+        } else {
+            b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_vec()
+        }
+    })
+}
+
+/// A list with one running container of the `demo` project.
+fn one_container() -> Vec<u8> {
+    json(
+        format!(
+            r#"[{{"Id":"{}","Created":1795700000,"Labels":{{"com.docker.compose.project":"demo"}}}}]"#,
+            id('a').0
+        )
+        .as_bytes(),
+    )
+}
+
+/// A one-shot stats body: `cpu_ns` of CPU time at `read`, and no preread.
+fn stats(read: &str, cpu_ns: u64) -> Vec<u8> {
+    json(
+        format!(
+            r#"{{"read":"{read}","preread":"0001-01-01T00:00:00Z","cpu_stats":{{"cpu_usage":{{"total_usage":{cpu_ns}}}}},"precpu_stats":{{"cpu_usage":{{"total_usage":0}}}},"memory_stats":{{"usage":1000}},"pids_stats":{{"current":1}}}}"#
+        )
+        .as_bytes(),
+    )
+}
+
+#[test]
+fn container_cpu_is_the_cpu_time_between_two_reads_over_their_read_times() {
+    let folder = tempfile::tempdir().unwrap();
+    let reads = Arc::new(AtomicUsize::new(0));
+    let socket = engine(folder.path(), {
+        let reads = Arc::clone(&reads);
+        move |path| {
+            if path == "/info" {
+                INFO_HTTP.to_vec()
+            } else if path == "/containers/json" {
+                one_container()
+            } else if path.contains("/stats?") {
+                // 250 ms of CPU time over 500 ms between the engine's reads.
+                match reads.fetch_add(1, Ordering::SeqCst) {
+                    0 => stats("2026-11-28T09:00:00Z", 10_000_000_000),
+                    _ => stats("2026-11-28T09:00:00.5Z", 10_250_000_000),
+                }
+            } else {
+                json(br#"{"State":{"StartedAt":"2026-11-28T08:00:00Z"}}"#)
+            }
+        }
+    });
+
+    let mut reader = DockerReader::default();
+    let (_, first) = reader.read(&socket).unwrap();
+    assert_eq!(first[0].cpu_percent, 0.0);
+    let (_, second) = reader.read(&socket).unwrap();
+    assert_eq!(second[0].cpu_percent, 50.0);
+}
+
+#[test]
+fn the_engines_own_previous_reading_counts_on_the_first_read() {
+    let body = br#"{"read":"2026-11-28T09:00:01Z","preread":"2026-11-28T09:00:00Z","cpu_stats":{"cpu_usage":{"total_usage":3000000000}},"precpu_stats":{"cpu_usage":{"total_usage":2000000000}},"memory_stats":{"usage":0}}"#;
+    let stats = parse_stats(body).unwrap();
+    assert_eq!(cpu_percent(stats.precpu.unwrap(), stats.cpu), 100.0);
+    assert_eq!(parse_stats(STATS_JSON).unwrap().precpu, None);
 }
 
 #[test]
