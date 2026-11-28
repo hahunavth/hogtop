@@ -4,7 +4,7 @@ use hogtop::model::{
     AgentKind, ComposeProject, Pid, UnixMillis, WaitState, WorkloadKind, Worktree,
 };
 use hogtop::queue::{Kept, Line};
-use hogtop::view::model::Sort;
+use hogtop::view::model::{Inputs, Sort, StackCpu, build};
 use hogtop::view::plain;
 use hogtop::view::text::screen;
 use unicode_width::UnicodeWidthStr;
@@ -312,4 +312,26 @@ fn a_session_with_no_worktree_shows_a_dash() {
         lines.iter().any(|line| line.starts_with("codex 200  -")),
         "{lines:?}"
     );
+}
+
+#[test]
+fn a_queue_reason_shows_control_characters_as_a_placeholder() {
+    let snapshot = snapshot();
+    let mut stack_cpu = StackCpu::default();
+    stack_cpu.record(&snapshot);
+    let view = build(&Inputs {
+        snapshot: &snapshot,
+        queue: &Err("/home/dev/hogtop\u{1b}[31m".to_owned()),
+        load_1m: 0.0,
+        budget: 2,
+        sort: Sort::Cpu,
+        stack_cpu: &stack_cpu,
+    });
+    let text = plain(&screen(&view, 100), false);
+    assert!(text.contains("queue: not read ("), "{text}");
+    assert!(
+        !text.lines().any(|line| line.chars().any(char::is_control)),
+        "{text:?}"
+    );
+    assert!(text.contains('�'), "{text}");
 }

@@ -141,7 +141,7 @@ fn engine_line(view: &View, width: usize) -> String {
             waiting,
         } => format!("queue: {used}/{budget} points, {waiting} waiting"),
         QueueSummary::Busy => "queue: busy".into(),
-        QueueSummary::NotRead { reason } => format!("queue: not read ({reason})"),
+        QueueSummary::NotRead { reason } => format!("queue: not read ({})", visible(reason)),
     };
     let docker = match &view.header.docker {
         Docker::Reached {
