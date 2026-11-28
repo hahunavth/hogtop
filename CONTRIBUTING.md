@@ -37,6 +37,8 @@ Keep one change in one branch. Say what the change does for a user and how you t
 
 Do not edit `.github/workflows/release.yml`. The `dist` command generates that file from `dist-workspace.toml`. After you change the configuration, install cargo-dist 0.33.1 and run `dist generate`.
 
+The action pins in `release.yml` come from `[dist.github-action-commits]` in `dist-workspace.toml`. To move a pin, change it there and run `dist generate`. Dependabot skips `release.yml` for this reason. `dist plan` fails on a pull request when the pins and the generated file disagree.
+
 ## Releasing
 
 release-please keeps a release PR open against `main`. The PR bumps the version in `Cargo.toml` and `Cargo.lock`, writes `CHANGELOG.md`, and updates `.release-please-manifest.json`. It opens the PR only. It does not create a tag or a GitHub Release, because `dist` creates the Release from the tag.
