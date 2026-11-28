@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, bail, ensure};
 
 /// The longest a connect may take, within the request's deadline.
-pub const CONNECT_TIMEOUT: Duration = Duration::from_millis(250);
+const CONNECT_TIMEOUT: Duration = Duration::from_millis(250);
 
 /// The engine did not answer by the deadline.
 #[derive(Debug)]
@@ -32,7 +32,7 @@ pub fn timed_out(error: &anyhow::Error) -> bool {
 /// GETs `path` and returns the body of a 2xx response. The whole request,
 /// connect included, ends by `deadline`, however slowly the bytes come.
 pub fn get(socket: &Path, path: &str, deadline: Instant) -> anyhow::Result<Vec<u8>> {
-    let mut stream = connect(socket, deadline.min(Instant::now() + CONNECT_TIMEOUT))?;
+    let mut stream = connect(socket, deadline)?;
     stream.set_write_timeout(Some(left(deadline)?))?;
     write!(
         stream,
@@ -64,10 +64,12 @@ pub fn get(socket: &Path, path: &str, deadline: Instant) -> anyhow::Result<Vec<u
     Ok(response.body)
 }
 
-/// Connects, or gives up at `deadline`. std has no connect timeout for Unix
-/// sockets, so a thread connects while this one waits; when it gives up, the
-/// thread ends with the connect and drops the stream.
+/// Connects, or gives up at `deadline` or after [`CONNECT_TIMEOUT`],
+/// whichever comes first. std has no connect timeout for Unix sockets, so a
+/// thread connects while this one waits; when it gives up, the thread ends
+/// with the connect and drops the stream.
 pub fn connect(socket: &Path, deadline: Instant) -> anyhow::Result<UnixStream> {
+    let deadline = deadline.min(Instant::now() + CONNECT_TIMEOUT);
     let (sender, receiver) = mpsc::channel();
     let target = socket.to_path_buf();
     std::thread::spawn(move || {

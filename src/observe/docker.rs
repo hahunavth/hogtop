@@ -81,10 +81,7 @@ pub fn find_socket(candidates: &[PathBuf], deadline: Instant) -> anyhow::Result<
     let mut tried = Vec::new();
     let mut any_timed_out = false;
     for candidate in candidates {
-        match http::connect(
-            candidate,
-            deadline.min(Instant::now() + http::CONNECT_TIMEOUT),
-        ) {
+        match http::connect(candidate, deadline) {
             Ok(_) => return Ok(candidate.clone()),
             Err(error) => {
                 any_timed_out |= http::timed_out(&error);
