@@ -4,8 +4,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use hogtop::model::{
-    AgentKind, Bytes, ComposeProject, ContainerId, Label, Member, Pid, SessionShare, UnixMillis,
-    Workload, WorkloadKind, Worktree,
+    AgentKind, Bytes, ComposeProject, ContainerId, Label, Member, Pid, Sample, SessionShare,
+    UnixMillis, Workload, WorkloadKind, Worktree,
 };
 use hogtop::observe::{Attribution, Container, Proc, ProcessTable, attribute, heavy_label};
 
@@ -58,6 +58,26 @@ fn workload<'a>(attribution: &'a Attribution, label: &str) -> &'a Workload {
         .iter()
         .find(|workload| workload.label() == Label::Command(label.to_owned()))
         .unwrap_or_else(|| panic!("no {label} workload"))
+}
+
+/// Every workload, then every session share, then the unowned share.
+fn shares(attribution: &Attribution) -> impl Iterator<Item = (&[Member], Sample)> {
+    let workloads = attribution
+        .workloads
+        .iter()
+        .map(|workload| (workload.members.as_slice(), workload.sample));
+    let sessions = attribution
+        .sessions
+        .iter()
+        .map(|share| (share.members.as_slice(), share.sample));
+    let unowned = &attribution.unowned;
+    workloads
+        .chain(sessions)
+        .chain([(unowned.members.as_slice(), unowned.sample)])
+}
+
+fn labels(attribution: &Attribution) -> Vec<Label> {
+    attribution.workloads.iter().map(Workload::label).collect()
 }
 
 fn worktree(root: &str) -> Option<Worktree> {
@@ -170,19 +190,8 @@ fn each_process_is_counted_once() {
     let attribution = attributed();
 
     let mut seen: HashMap<u32, usize> = HashMap::new();
-    let groups = attribution
-        .workloads
-        .iter()
-        .map(|workload| (&workload.members, workload.sample))
-        .chain(
-            attribution
-                .sessions
-                .iter()
-                .map(|share| (&share.members, share.sample)),
-        )
-        .chain([(&attribution.unowned.members, attribution.unowned.sample)]);
     let (mut cpu, mut resident, mut count) = (0.0_f32, 0_u64, 0_u32);
-    for (members, sample) in groups {
+    for (members, sample) in shares(&attribution) {
         for pid in pids(members) {
             *seen.entry(pid).or_default() += 1;
         }
@@ -204,10 +213,8 @@ fn each_process_is_counted_once() {
 
 #[test]
 fn workloads_come_heaviest_first() {
-    let attribution = attributed();
-    let labels: Vec<Label> = attribution.workloads.iter().map(Workload::label).collect();
     assert_eq!(
-        labels,
+        labels(&attributed()),
         [
             Label::Command("vitest".into()),
             Label::Command("cargo".into()),
@@ -215,19 +222,6 @@ fn workloads_come_heaviest_first() {
             Label::Command("cargo".into()),
         ]
     );
-}
-
-fn proc(argv: &[&str]) -> Proc {
-    Proc {
-        pid: Pid(1),
-        parent: None,
-        name: argv[0].rsplit('/').next().unwrap().to_owned(),
-        argv: argv.iter().map(|arg| (*arg).to_owned()).collect(),
-        cwd: None,
-        started_at: UnixMillis(0),
-        cpu_percent: 0.0,
-        resident: hogtop::model::Bytes(0),
-    }
 }
 
 #[test]
@@ -282,7 +276,7 @@ fn heavy_commands_match_on_executable_and_arguments() {
         (&["cat", "/r/node_modules/vitest/package.json"], None),
     ];
     for (argv, label) in cases {
-        assert_eq!(heavy_label(&proc(argv)), *label, "{argv:?}");
+        assert_eq!(heavy_label(&linux(1, 0, argv)), *label, "{argv:?}");
     }
 }
 
@@ -377,19 +371,9 @@ fn a_process_inside_a_container_is_counted_once_by_the_container() {
         worktree_of,
     );
 
-    let groups: Vec<&[Member]> = attribution
-        .workloads
-        .iter()
-        .map(|workload| workload.members.as_slice())
-        .chain(
-            attribution
-                .sessions
-                .iter()
-                .map(|share| share.members.as_slice()),
-        )
-        .chain([attribution.unowned.members.as_slice()])
+    let mut members: Vec<&Member> = shares(&attribution)
+        .flat_map(|(members, _)| members)
         .collect();
-    let mut members: Vec<&Member> = groups.iter().flat_map(|group| group.iter()).collect();
     members.sort();
     let inside = [21, 22, 31, 41, 42];
     let mut expected: Vec<Member> = processes
@@ -406,26 +390,16 @@ fn a_process_inside_a_container_is_counted_once_by_the_container() {
     assert_eq!(members, expected.iter().collect::<Vec<_>>());
 
     // The vitest run inside container c is that container's use, not a workload.
-    let labels: Vec<Label> = attribution.workloads.iter().map(Workload::label).collect();
     assert_eq!(
-        labels,
+        labels(&attribution),
         [
             Label::Command("docker compose".into()),
             Label::Compose(ComposeProject("demo".into())),
         ]
     );
 
-    let cpu: f32 = attribution
-        .workloads
-        .iter()
-        .map(|workload| workload.sample.cpu_percent)
-        .chain(
-            attribution
-                .sessions
-                .iter()
-                .map(|share| share.sample.cpu_percent),
-        )
-        .chain([attribution.unowned.sample.cpu_percent])
+    let cpu: f32 = shares(&attribution)
+        .map(|(_, sample)| sample.cpu_percent)
         .sum();
     let host = 10.0 * (processes.len() - inside.len()) as f32;
     assert_eq!(cpu, host + 5.0 + 1.0 + 180.0);
