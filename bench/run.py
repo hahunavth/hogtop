@@ -3,8 +3,9 @@
 
 A round runs the sessions twice, once without hogtop and once with every suite
 behind `hogtop --`, and alternates the two modes, waiting for a quiet machine
-between runs. A run reports its session walls in finish order, peak suite
-workers, and the rise in memory and swap. Samples go to bench/results/.
+between runs. A run reports its session walls in finish order, its peak suite
+workers and the memory they hold, and the rise in swap. Samples go to
+bench/results/.
 """
 
 from __future__ import annotations
@@ -46,24 +47,12 @@ def _meminfo() -> dict[str, int]:
         fields = (line.partition(":") for line in meminfo)
         return {key.strip(): int(value.split()[0]) for key, _, value in fields if value}
 
-def sample_machine(total_mib: float) -> tuple[float, float]:
-    if sys.platform == "darwin":
-        return _usage_darwin(total_mib)
-    fields = _meminfo()
-    return ((fields["MemTotal"] - fields["MemAvailable"]) / 1024,
-            (fields["SwapTotal"] - fields["SwapFree"]) / 1024)
-
-def _usage_darwin(total_mib: float) -> tuple[float, float]:
-    stats = _run("vm_stat")
-    pages = {key.strip(): int(value.strip().rstrip(".")) for key, _, value
-             in (line.partition(":") for line in stats.splitlines())
-             if value.strip().rstrip(".").isdigit()}
-    free = sum(pages.get(page, 0) for page in
-               ("Pages free", "Pages inactive", "Pages speculative"))
-    size = re.search(r"page size of (\d+) bytes", stats)
+def sample_swap() -> float:
+    if sys.platform != "darwin":
+        fields = _meminfo()
+        return (fields["SwapTotal"] - fields["SwapFree"]) / 1024
     used = SWAP_UNIT.search(_run("sysctl", "-n", "vm.swapusage"))
-    return (total_mib - free * (int(size.group(1)) if size else 4096) / 2**20,
-            float(used.group(1)) * SCALES[used.group(2)] if used else 0.0)
+    return float(used.group(1)) * SCALES[used.group(2)] if used else 0.0
 
 def build() -> tuple[Path, Path]:
     cargo = ["mise", "exec", "--", "cargo"] if shutil.which("mise") else ["cargo"]
@@ -94,8 +83,8 @@ def max_concurrent_workers(texts: list[str]) -> int:
                     for at, delta in ((start, 1), (end, -1)))
     return max(accumulate(delta for _, delta in events), default=0)
 
-def run_mode(mode: str, config: dict, suite: Path, hogtop: Path, home: Path,
-             machine: dict) -> dict:
+def run_mode(mode: str, config: dict, suite: Path, hogtop: Path,
+             home: Path) -> dict:
     env = clean_env()
     command = [str(suite), "--work", str(config["work"]),
                "--memory-mb", str(config["memory_mb"])]
@@ -103,9 +92,7 @@ def run_mode(mode: str, config: dict, suite: Path, hogtop: Path, home: Path,
         env["HOGTOP_HOME"] = str(home)
         command = [str(hogtop), "--cost", str(SESSION_COST),
                    "--max-wait", str(MAX_WAIT_S), "--", *command]
-    load_before = os.getloadavg()[0]
-    start_memory, start_swap = sample_machine(machine["memory_total_mib"])
-    start = time.monotonic()
+    load_before, start_swap, start = os.getloadavg()[0], sample_swap(), time.monotonic()
     procs = [subprocess.Popen(command, env=env, stdout=subprocess.DEVNULL,
                               stderr=subprocess.PIPE, text=True)
              for _ in range(SESSIONS)]
@@ -121,10 +108,8 @@ def run_mode(mode: str, config: dict, suite: Path, hogtop: Path, home: Path,
     samples = []
     try:
         while any(thread.is_alive() for thread in threads):
-            memory, swap = sample_machine(machine["memory_total_mib"])
             samples.append([round(time.monotonic() - start, 3),
-                            round(max(memory - start_memory, 0.0), 1),
-                            round(max(swap - start_swap, 0.0), 1)])
+                            round(max(sample_swap() - start_swap, 0.0), 1)])
             time.sleep(SAMPLE_INTERVAL_S)
     finally:
         stop(procs)
@@ -135,12 +120,12 @@ def run_mode(mode: str, config: dict, suite: Path, hogtop: Path, home: Path,
                        for (wall, code), text in zip(exits, outputs)),
                       key=lambda session: session["wall_s"])
     counts = [int(m.group(1)) for m in map(WORKERS_LINE.search, outputs) if m]
+    peak = max_concurrent_workers(outputs)
     return {
         "mode": mode, "sessions": sessions, "load_before": round(load_before, 3),
         "workers_per_suite": statistics.median(counts) if counts else 0,
-        "peak_workers": max_concurrent_workers(outputs),
-        "memory_rise_mib": max((sample[1] for sample in samples), default=0.0),
-        "swap_rise_mib": max((sample[2] for sample in samples), default=0.0),
+        "peak_workers": peak, "suite_memory_mib": peak * config["memory_mb"],
+        "swap_rise_mib": max((sample[1] for sample in samples), default=0.0),
         "failed": any(session["exit_code"] != 0 for session in sessions),
         "samples": samples,
     }
@@ -157,7 +142,7 @@ ROWS = [
     ("Last session wall time, s", 2, lambda run: run["sessions"][2]["wall_s"]),
     ("Workers per suite", 0, lambda run: run["workers_per_suite"]),
     ("Peak suite workers", 0, lambda run: run["peak_workers"]),
-    ("Peak memory rise, MiB", 0, lambda run: run["memory_rise_mib"]),
+    ("Peak suite memory, MiB", 0, lambda run: run["suite_memory_mib"]),
     ("Peak swap rise, MiB", 0, lambda run: run["swap_rise_mib"]),
 ]
 
@@ -238,7 +223,7 @@ def main() -> int:
             for position, mode in enumerate(MODES if index % 2 == 0 else MODES[::-1]):
                 if (index or position) and not wait_for_quiet(target): warn_busy("after the wait")
                 print(f"round {index + 1}, {mode} mode", file=sys.stderr, flush=True)
-                run = run_mode(mode, config, suite, hogtop, home, machine)
+                run = run_mode(mode, config, suite, hogtop, home)
                 runs.append(run)
                 if run["failed"]:
                     codes = [s["exit_code"] for s in run["sessions"]]

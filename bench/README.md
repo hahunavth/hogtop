@@ -19,18 +19,19 @@ With hogtop, each session takes one budget point. The default budget is a quarte
 - **Session wall time.** The time from the start of the run until that session exits, in finish order: first, second, and last. With hogtop, the queue wait counts toward the session that waited.
 - **Workers per suite.** The worker count each suite used, from the line the suite prints.
 - **Peak suite workers.** The most suite workers that ran at once, from the start and end time that each worker reports. The bench counts only its own workers, so other work on the machine does not raise this number.
-- **Peak memory rise and peak swap rise.** The highest sample during a run minus the value just before the run began. Both are system-wide and sampled every 200 ms. A machine that already uses memory or swap does not inflate the result.
+- **Peak suite memory.** The peak suite worker count times the block size. Every worker fills its block and reads it again, so it touches every page, and the suites hold exactly that much at their peak. The bench counts its own memory, so other work on the machine does not raise this number.
+- **Peak swap rise.** System-wide swap at its highest sample minus the value just before the run began. Samples come every 200 ms. A machine that already uses swap does not inflate the result. This is the one machine-wide number.
 - **The machine.** Cores, total memory, operating system, and the 1-minute load before each run.
 
 ## The suite
 
-`bench/suite` is a small Rust crate. Each worker fills its block with random data and reads the whole block again during the work, so compression and the inactive list cannot hide the memory. The total CPU work in a suite is fixed, so fewer workers means each worker does more. This stands in for Vitest and other runners, which hold a heap in each worker.
+`bench/suite` is a small Rust crate. Each worker fills its block with random data and reads the whole block again during the work, so it touches every page. The total CPU work in a suite is fixed, so fewer workers means each worker does more. This stands in for Vitest and other runners, which hold a heap in each worker.
 
 `--memory-fraction` sizes each worker's block from total physical memory. The default of 1.25 sizes each block so that plain mode's three suites total 125% of physical memory. Plain mode therefore runs past memory and into swap, as in the measurement in DESIGN.md. Hogtop mode runs fewer workers at once, so its total stays below physical memory. `--smoke` uses 0.1, which keeps every mode under a quarter of physical memory.
 
 ## What the numbers show
 
-For CPU-only work, plain mode finishes first, because nothing waits. The queue can make the run longer. It lowers peak memory and swap, and it keeps each session's time predictable: a session either runs at once with a fixed worker count or waits for a slot. Whether it waits depends on the core count, as above. The table reports the numbers; it does not pick a winner.
+For CPU-only work, plain mode finishes first, because nothing waits. The queue can make the run longer. It lowers the memory the suites hold and the swap rise, and it keeps each session's time predictable: a session either runs at once with a fixed worker count or waits for a slot. Whether it waits depends on the core count, as above. The table reports the numbers; it does not pick a winner.
 
 ## Run it
 
