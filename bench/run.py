@@ -28,12 +28,13 @@ from itertools import accumulate
 from pathlib import Path
 
 SAMPLE_INTERVAL_S, WAIT_INTERVAL_S, WAIT_LIMIT_S = 0.2, 2.0, 120.0
-SESSION_COST, MAX_WAIT_S, SESSIONS = 1, 600, 3
+SESSION_COST, MAX_WAIT_S, SESSIONS, RUN_TIMEOUT_S = 1, 600, 3, 900
 MODES = ("plain", "hogtop")
 RESULTS_DIR = Path(__file__).resolve().parent / "results"
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SMOKE = {"rounds": 1, "work": 4000, "memory_fraction": 0.1}
-DEFAULTS = {"rounds": 4, "work": 24000, "memory_fraction": 1.25}
+DEFAULTS = {"rounds": 4, "work": 24000, "memory_fraction": 0.8}
+PAST_MEMORY_FRACTION = 1.25
 SCALES = {"K": 1 / 1024, "M": 1, "G": 1024}
 WORKER_LINE = re.compile(r"worker=\d+ start=([\d.]+) end=([\d.]+)")
 WORKERS_LINE = re.compile(r"workers=(\d+)")
@@ -53,6 +54,21 @@ def sample_swap() -> float:
         return (fields["SwapTotal"] - fields["SwapFree"]) / 1024
     used = SWAP_UNIT.search(_run("sysctl", "-n", "vm.swapusage"))
     return float(used.group(1)) * SCALES[used.group(2)] if used else 0.0
+
+def memory_mib() -> dict[str, float]:
+    if sys.platform != "darwin":
+        fields = _meminfo()
+        return {"total": fields["MemTotal"] / 1024,
+                "available": fields["MemAvailable"] / 1024}
+    stats = _run("vm_stat")
+    pages = {key.strip(): int(value.strip().rstrip(".")) for key, _, value
+             in (line.partition(":") for line in stats.splitlines())
+             if value.strip().rstrip(".").isdigit()}
+    free = sum(pages.get(page, 0) for page in
+               ("Pages free", "Pages inactive", "Pages speculative"))
+    size = re.search(r"page size of (\d+) bytes", stats)
+    return {"total": int(_run("sysctl", "-n", "hw.memsize").strip()) / 2**20,
+            "available": free * (int(size.group(1)) if size else 4096) / 2**20}
 
 def build() -> tuple[Path, Path]:
     cargo = ["mise", "exec", "--", "cargo"] if shutil.which("mise") else ["cargo"]
@@ -105,10 +121,14 @@ def run_mode(mode: str, config: dict, suite: Path, hogtop: Path,
     threads = [threading.Thread(target=wait, args=(index, proc), daemon=True)
                for index, proc in enumerate(procs)]
     for thread in threads: thread.start()
-    samples = []
+    samples, timed_out = [], False
     try:
         while any(thread.is_alive() for thread in threads):
-            samples.append([round(time.monotonic() - start, 3),
+            elapsed = time.monotonic() - start
+            if elapsed > config["timeout_s"]:
+                timed_out = True
+                break
+            samples.append([round(elapsed, 3),
                             round(max(sample_swap() - start_swap, 0.0), 1)])
             time.sleep(SAMPLE_INTERVAL_S)
     finally:
@@ -126,7 +146,8 @@ def run_mode(mode: str, config: dict, suite: Path, hogtop: Path,
         "workers_per_suite": statistics.median(counts) if counts else 0,
         "peak_workers": peak, "suite_memory_mib": peak * config["memory_mb"],
         "swap_rise_mib": max((sample[1] for sample in samples), default=0.0),
-        "failed": any(session["exit_code"] != 0 for session in sessions),
+        "timed_out": timed_out,
+        "failed": timed_out or any(session["exit_code"] != 0 for session in sessions),
         "samples": samples,
     }
 
@@ -154,11 +175,9 @@ def cell(runs: list[dict], pick, digits: int) -> str:
 
 def print_report(runs: list[dict], machine: dict, config: dict) -> None:
     loads = ", ".join(f"{run['load_before']:.2f}" for run in runs)
-    print(f"\n{machine['cores']} cores, {machine['memory_total_mib'] / 1024:.1f} GiB, "
-          f"{machine['platform']}")
-    print(f"Memory per worker: {config['memory_mb']} MiB. Plain mode allocates "
-          f"{config['memory_mb'] * SESSIONS * machine['plain_workers'] / 1024:.1f} GiB "
-          f"across {SESSIONS} suites of {machine['plain_workers']} workers.")
+    print(f"\n{machine['cores']} cores, {machine['memory_total_mib'] / 1024:.1f} GiB total, "
+          f"{machine['memory_available_mib'] / 1024:.1f} GiB available, "
+          f"{config['memory_mb']} MiB per worker, {machine['platform']}")
     print(f"1-minute load before each run: {loads}\n")
     print("| Metric | Without hogtop | With hogtop |\n| --- | --- | --- |")
     for label, digits, pick in ROWS:
@@ -173,8 +192,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--rounds", type=int, help="number of A B / B A rounds")
     parser.add_argument("--work", type=int, help="total CPU work units per suite")
     parser.add_argument("--memory-mb", type=int, help="MiB each suite worker allocates")
-    parser.add_argument("--memory-fraction", type=float,
-                        help="share of memory plain mode allocates; --memory-mb wins")
+    parser.add_argument("--timeout", type=int, default=RUN_TIMEOUT_S, help="run timeout, s")
+    memory = parser.add_mutually_exclusive_group()
+    memory.add_argument("--memory-fraction", type=float,
+                        help="share of available memory plain mode allocates")
+    memory.add_argument("--past-memory", action="store_true",
+                        help=f"size plain mode to {PAST_MEMORY_FRACTION} times available memory")
     return parser.parse_args()
 
 def main() -> int:
@@ -183,26 +206,27 @@ def main() -> int:
     base = SMOKE if args.smoke else DEFAULTS
     rounds = base["rounds"] if args.rounds is None else args.rounds
     work = base["work"] if args.work is None else args.work
-    if rounds < 1 or work < 1:
-        raise SystemExit("rounds and work must be positive")
+    if rounds < 1 or work < 1 or args.timeout < 1:
+        raise SystemExit("rounds, work and timeout must be positive")
     if args.memory_mb is not None and args.memory_mb < 1:
         raise SystemExit("memory_mb must be positive")
+    memory = memory_mib()
     hogtop, suite = build()
     baseline = os.getloadavg()[0]
-    total_mib = (int(_run("sysctl", "-n", "hw.memsize").strip()) / (1024 * 1024)
-                 if sys.platform == "darwin" else _meminfo()["MemTotal"] / 1024)
     cores = int(_run(str(suite), "--cpus").strip())
     machine = {"platform": platform.platform(), "cores": cores,
-               "memory_total_mib": round(total_mib, 1),
+               "memory_total_mib": round(memory["total"], 1),
+               "memory_available_mib": round(memory["available"], 1),
                "plain_workers": max(cores - 1, 1)}
-    fraction = base["memory_fraction"] if args.memory_fraction is None else args.memory_fraction
+    fraction = PAST_MEMORY_FRACTION if args.past_memory else (
+        base["memory_fraction"] if args.memory_fraction is None else args.memory_fraction)
     if fraction <= 0:
         raise SystemExit("memory_fraction must be positive")
-    block = total_mib * fraction / (SESSIONS * machine["plain_workers"])
+    block = memory["available"] * fraction / (SESSIONS * machine["plain_workers"])
     memory_mb = args.memory_mb if args.memory_mb is not None else round(block)
     config = {"rounds": rounds, "work": work, "memory_mb": max(1, memory_mb),
               "memory_fraction": None if args.memory_mb is not None else fraction,
-              "sessions": SESSIONS, "smoke": args.smoke}
+              "timeout_s": args.timeout}
     target = baseline + max(1.0, cores / 4)
     warned = False
 
@@ -226,8 +250,9 @@ def main() -> int:
                 run = run_mode(mode, config, suite, hogtop, home)
                 runs.append(run)
                 if run["failed"]:
-                    codes = [s["exit_code"] for s in run["sessions"]]
-                    print(f"error: {mode} in round {index + 1}: {codes}",
+                    detail = (f"timed out after {config['timeout_s']} s" if run["timed_out"]
+                              else f"exit codes {[s['exit_code'] for s in run['sessions']]}")
+                    print(f"error: {mode} in round {index + 1}: {detail}",
                           file=sys.stderr, flush=True)
     finally:
         shutil.rmtree(home, ignore_errors=True)
