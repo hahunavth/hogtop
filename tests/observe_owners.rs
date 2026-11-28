@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use hogtop::model::{
     AgentKind, Bytes, ComposeProject, ContainerId, Label, Member, Pid, SessionShare, UnixMillis,
-    Workload, Worktree,
+    Workload, WorkloadKind, Worktree,
 };
 use hogtop::observe::{Attribution, Container, Proc, ProcessTable, attribute, heavy_label};
 
@@ -56,7 +56,7 @@ fn workload<'a>(attribution: &'a Attribution, label: &str) -> &'a Workload {
     attribution
         .workloads
         .iter()
-        .find(|workload| workload.label == Label::Command(label.to_owned()))
+        .find(|workload| workload.label() == Label::Command(label.to_owned()))
         .unwrap_or_else(|| panic!("no {label} workload"))
 }
 
@@ -140,7 +140,7 @@ fn a_persons_heavy_command_is_a_workload_with_no_agent() {
         attribution
             .workloads
             .iter()
-            .all(|workload| workload.label != Label::Command("rustc".into()))
+            .all(|workload| workload.label() != Label::Command("rustc".into()))
     );
 }
 
@@ -205,18 +205,14 @@ fn each_process_is_counted_once() {
 #[test]
 fn workloads_come_heaviest_first() {
     let attribution = attributed();
-    let labels: Vec<&Label> = attribution
-        .workloads
-        .iter()
-        .map(|workload| &workload.label)
-        .collect();
+    let labels: Vec<Label> = attribution.workloads.iter().map(Workload::label).collect();
     assert_eq!(
         labels,
         [
-            &Label::Command("vitest".into()),
-            &Label::Command("cargo".into()),
-            &Label::Command("docker compose".into()),
-            &Label::Command("cargo".into()),
+            Label::Command("vitest".into()),
+            Label::Command("cargo".into()),
+            Label::Command("docker compose".into()),
+            Label::Command("cargo".into()),
         ]
     );
 }
@@ -410,11 +406,7 @@ fn a_process_inside_a_container_is_counted_once_by_the_container() {
     assert_eq!(members, expected.iter().collect::<Vec<_>>());
 
     // The vitest run inside container c is that container's use, not a workload.
-    let labels: Vec<Label> = attribution
-        .workloads
-        .iter()
-        .map(|workload| workload.label.clone())
-        .collect();
+    let labels: Vec<Label> = attribution.workloads.iter().map(Workload::label).collect();
     assert_eq!(
         labels,
         [
@@ -437,4 +429,80 @@ fn a_process_inside_a_container_is_counted_once_by_the_container() {
         .sum();
     let host = 10.0 * (processes.len() - inside.len()) as f32;
     assert_eq!(cpu, host + 5.0 + 1.0 + 180.0);
+}
+
+#[test]
+fn a_heavy_command_names_the_hogtop_call_it_runs_under() {
+    let processes = vec![
+        linux(2, 1, &["/sbin/init"]),
+        linux(10, 2, &["claude"]),
+        linux(11, 10, &["/bin/zsh", "-c", "hogtop --cost 2 -- pnpm test"]),
+        linux(12, 11, &["hogtop", "--cost", "2", "--", "pnpm", "test"]),
+        linux(
+            13,
+            12,
+            &["node", "/r/node_modules/pnpm/bin/pnpm.cjs", "test"],
+        ),
+        linux(
+            14,
+            13,
+            &["node", "/r/node_modules/vitest/vitest.mjs", "run"],
+        ),
+        // Nested: the inner call runs inside the outer call's slot.
+        linux(
+            20,
+            10,
+            &["/usr/local/bin/hogtop", "--", "pnpm", "-r", "test"],
+        ),
+        linux(
+            21,
+            20,
+            &["node", "/r/node_modules/pnpm/bin/pnpm.cjs", "-r", "test"],
+        ),
+        linux(22, 21, &["hogtop", "--", "cargo", "test"]),
+        linux(23, 22, &["cargo", "test"]),
+        // Skipped the queue: no wrapper, or one above the agent.
+        linux(30, 10, &["cargo", "build"]),
+        linux(40, 2, &["hogtop", "--", "sh", "-c", "codex"]),
+        linux(41, 40, &["node", "/usr/local/bin/codex"]),
+        linux(42, 41, &["go", "test", "./..."]),
+        // hogtop run as a script is never a heavy command; the view is no wrapper.
+        linux(
+            50,
+            10,
+            &["node", "/r/node_modules/.bin/hogtop", "--", "vitest", "run"],
+        ),
+        linux(51, 50, &["hogtop", "--", "vitest", "run"]),
+        linux(
+            52,
+            51,
+            &["node", "/r/node_modules/vitest/vitest.mjs", "run"],
+        ),
+        linux(60, 10, &["hogtop", "--once"]),
+        linux(61, 60, &["/usr/bin/go", "build"]),
+    ];
+    let attribution = attribute(&ProcessTable::new(processes), &[], AT, worktree_of);
+
+    let via = |root: u32| {
+        let workload = attribution
+            .workloads
+            .iter()
+            .find(|workload| workload.members.first() == Some(&Member::Process(Pid(root))))
+            .unwrap_or_else(|| panic!("no workload rooted at {root}"));
+        match &workload.kind {
+            WorkloadKind::Command { via, .. } => via.map(|pid| pid.0),
+            WorkloadKind::Compose(project) => panic!("compose {project:?}"),
+        }
+    };
+    assert_eq!(via(14), Some(12));
+    assert_eq!(via(23), Some(20));
+    assert_eq!(via(30), None);
+    assert_eq!(via(42), None);
+    assert_eq!(via(52), Some(51));
+    assert_eq!(via(61), None);
+    assert_eq!(attribution.workloads.len(), 6);
+    let agent_share = &session(&attribution, 10).members;
+    for wrapper in [12, 20, 22, 50, 51, 60] {
+        assert!(agent_share.contains(&Member::Process(Pid(wrapper))));
+    }
 }

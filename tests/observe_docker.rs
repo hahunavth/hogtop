@@ -270,7 +270,7 @@ fn a_compose_project_is_one_workload_owned_by_its_working_dirs_worktree() {
 
     assert_eq!(attribution.workloads.len(), 1);
     let demo = &attribution.workloads[0];
-    assert_eq!(demo.label, Label::Compose(ComposeProject("demo".into())));
+    assert_eq!(demo.label(), Label::Compose(ComposeProject("demo".into())));
     assert_eq!(
         demo.owner,
         Owner {

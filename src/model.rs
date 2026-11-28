@@ -102,7 +102,7 @@ pub struct ContainerId(pub String);
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Workload {
     pub owner: Owner,
-    pub label: Label,
+    pub kind: WorkloadKind,
     /// Start of the root process, or the earliest start of the project's running containers.
     /// With a low `sample.cpu_percent`, it tells the view a stack is idle.
     pub since: UnixMillis,
@@ -110,6 +110,29 @@ pub struct Workload {
     /// `processes` is the worker fan-out: every process of the command, or every
     /// process inside the project's containers.
     pub sample: Sample,
+}
+
+impl Workload {
+    pub fn label(&self) -> Label {
+        match &self.kind {
+            WorkloadKind::Command { label, .. } => Label::Command(label.clone()),
+            WorkloadKind::Compose(project) => Label::Compose(project.clone()),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WorkloadKind {
+    Command {
+        /// The tool: vitest, playwright, cargo.
+        label: String,
+        /// The outermost `hogtop -- <cmd>` wrapper process between the command
+        /// and its agent. A queue holder records this pid. `None` means the
+        /// command skipped the queue.
+        via: Option<Pid>,
+    },
+    Compose(ComposeProject),
 }
 
 /// One sample of the machine. Each process and each container is a member of

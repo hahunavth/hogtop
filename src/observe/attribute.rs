@@ -5,13 +5,13 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::model::{
-    AgentSession, Bytes, ComposeProject, Label, Member, Owner, Pid, Sample, SessionShare,
-    UnixMillis, UnownedShare, Workload, Worktree,
+    AgentSession, Bytes, ComposeProject, Member, Owner, Pid, Sample, SessionShare, UnixMillis,
+    UnownedShare, Workload, WorkloadKind, Worktree,
 };
 
 use super::agents::agent_kind;
 use super::docker::Container;
-use super::heavy::heavy_label;
+use super::heavy::{heavy_label, queue_wrapper};
 use super::process::Proc;
 use super::shims::shim_container;
 
@@ -72,6 +72,18 @@ impl ProcessTable {
             .take_while(|ancestor| agent_kind(ancestor).is_none())
             .filter_map(|ancestor| heavy_label(ancestor).map(|label| (ancestor, label)))
             .last()
+    }
+
+    /// The outermost `hogtop -- <cmd>` above the process and below its agent.
+    /// A nested call runs inside the outer call's slot, so the outer one is
+    /// the call the queue holds.
+    fn queue_wrapper(&self, process: &Proc) -> Option<Pid> {
+        self.lineage(process)
+            .skip(1)
+            .take_while(|ancestor| agent_kind(ancestor).is_none())
+            .filter(|ancestor| queue_wrapper(ancestor))
+            .last()
+            .map(|wrapper| wrapper.pid)
     }
 }
 
@@ -148,7 +160,10 @@ pub fn attribute(
                     agent: table.agent_session(root),
                     worktree: worktree_of_cwd(root),
                 },
-                label: Label::Command(label.to_owned()),
+                kind: WorkloadKind::Command {
+                    label: label.to_owned(),
+                    via: table.queue_wrapper(root),
+                },
                 since: root.started_at,
                 members,
                 sample,
@@ -177,7 +192,7 @@ pub fn attribute(
                         agent: None,
                         worktree: working_dir.and_then(|dir| worktree_of(dir)),
                     },
-                    label: Label::Compose(project.clone()),
+                    kind: WorkloadKind::Compose(project.clone()),
                     since,
                     members,
                     sample,

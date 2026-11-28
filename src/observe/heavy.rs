@@ -101,12 +101,24 @@ pub const HEAVY: &[HeavyRow] = &[
     },
 ];
 
-/// The label of the heavy command this process runs, if it runs one.
+/// The label of the heavy command this process runs, if it runs one. hogtop
+/// itself never is one, even when it runs `hogtop -- vitest` as a script.
 pub fn heavy_label(process: &Proc) -> Option<&'static str> {
+    if process.executables().any(|name| name == HOGTOP) {
+        return None;
+    }
     HEAVY
         .iter()
         .find(|row| row.matches.matches(process))
         .map(|row| row.label)
+}
+
+const HOGTOP: &str = "hogtop";
+
+/// Whether this process is `hogtop -- <cmd>`: the file name of its `argv[0]`
+/// is `hogtop`, and `--` is among its arguments.
+pub fn queue_wrapper(process: &Proc) -> bool {
+    process.invoked_as() == HOGTOP && process.argv.iter().skip(1).any(|arg| arg == "--")
 }
 
 impl Matches {

@@ -3,7 +3,7 @@
 
 use std::time::Instant;
 
-use hogtop::model::{Label, Owner};
+use hogtop::model::{Owner, WorkloadKind};
 use hogtop::observe;
 
 fn owner(owner: &Owner) -> String {
@@ -40,13 +40,17 @@ fn prints_a_real_snapshot() {
     println!("docker {:?}", snapshot.docker);
     println!("\nworkloads");
     for workload in &snapshot.workloads {
-        let label = match &workload.label {
-            Label::Command(name) => name.clone(),
-            Label::Compose(project) => format!("compose:{}", project.0),
+        let label = match &workload.kind {
+            WorkloadKind::Command { label, via: None } => format!("{label} (skipped queue)"),
+            WorkloadKind::Command {
+                label,
+                via: Some(wrapper),
+            } => format!("{label} via {}", wrapper.0),
+            WorkloadKind::Compose(project) => format!("compose:{}", project.0),
         };
         let age_h = (snapshot.at.0 - workload.since.0) / 3_600_000;
         println!(
-            "  {label:<16} cpu {:>6.1}% rss {:>6} MiB procs {:>3} up {age_h} h  {}",
+            "  {label:<28} cpu {:>6.1}% rss {:>6} MiB procs {:>3} up {age_h} h  {}",
             workload.sample.cpu_percent,
             mib(workload.sample.resident.0),
             workload.sample.processes,
