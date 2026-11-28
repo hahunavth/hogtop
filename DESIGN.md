@@ -189,11 +189,112 @@ hogtop init                           print setup for the agents found on this m
 
 `hogtop -- true` adds less than 20 ms. In the same test, the median was 118 ms for calmrun and 9 ms for heavy. Agents call the wrapper on every heavy command, so the overhead adds up.
 
+## View
+
+The live screen (`hogtop`), `--once` and `--once --json` render one view model. `view::model::build` is a pure function from the observed `Snapshot`, the queue's line, the time, the 1-minute load, the budget a call from this shell would bring, the sort, and the average CPU of each Compose stack so far. The rules below live in that function, so the three outputs cannot disagree, and the tests reach the rules without a terminal.
+
+```
+hogtop · 10 cores · load 49 · CPU 62% · mem 21.8/24G · swap 7.6/9.2G
+docker: OrbStack, 17 containers · queue: 1/2 points, 1 waiting
+
+SESSION / WORK                        CPU   MEM  AGE  NOTE
+claude 4167  app-a                   221%  130M
+  other processes (15)               221%  130M
+claude 33006  app-b                  213%  2.3G
+  vitest (10)                        211%  2.2G   4m  skipped queue
+                                                      9 workers
+  other processes (6)                  2%  100M
+you                                   40%  1.1G
+  playwright (2) · app-c              40%  1.1G   1m  skipped queue
+compose stacks
+  demo · app-a                         0%   39M  21h  idle, up 21h
++12 quiet sessions                     2%  410M
+unowned (670 processes)              143%  7.6G
+
+QUEUE             WORKTREE          COMMAND             PTS    WAIT
+running  codex    app-d             cargo                 1     12s
+next     you      app-e             pnpm build            1      8s
+
+q quit  ↑↓ select  enter details  s sort: cpu  ? help
+```
+
+- **Header.** Line 1 has the core count, the 1-minute load average, the CPU of the whole machine, and memory and swap, used of total. Line 2 has the Docker engine, named from its socket's path, and its container count, or why it was not reached. Then the queue: points held of the budget, and how many callers wait. The budget is the smallest among the live records and this shell's own.
+- **Sessions.** One row per agent session: kind, pid, and worktree, with the session's totals. Its heavy workloads are indented below it, each with its process count, then one `other processes (N)` row for the rest of its processes. Sessions are sorted, and so are the workloads inside a session.
+- **You.** Heavy workloads with no agent ancestor form a group named `you`. The person's other processes stay in `unowned`.
+- **Worktree names.** A worktree shows its folder name, or `parent/name` when another worktree on the screen has the same folder name. A workload in another worktree than its session's shows its own after a `·`.
+- **Compose stacks** are a group of their own, one row per project: the project and its worktree.
+- **Quiet sessions.** Every session under `QUIET_CPU_PERCENT` (1% of one core) whose workloads have no note folds into one `+N quiet sessions` row with their totals.
+- **Unowned** is the last row of the table, with its process count. The CPU of the rows adds up to the header's, since each process and container is counted once. Memory does not: the header's used memory also holds the kernel and its caches, and on macOS the containers' memory is also inside the Docker VM's process.
+- **Sorting.** By CPU, or by resident memory after `s`.
+
+### Notes
+
+The NOTE column holds words, never symbols, so it needs no legend. A row with several notes puts each on its own line. Only notes are coloured, and only on a terminal without `NO_COLOR`; every other cell keeps the terminal's colours.
+
+| Note | When | Colour |
+| --- | --- | --- |
+| `skipped queue` | A heavy command under no `hogtop -- <cmd>` call (`via` is `None`). | red |
+| `queued` | A heavy command under a `hogtop -- <cmd>` call. The details pane joins `via` to the queue holder with that pid and shows its ticket, points and time held. | none |
+| `idle, up <age>` | A Compose stack under `IDLE_CPU_PERCENT` (1% of one core). The live view averages the stack's CPU over the ticks it has seen since the stack last started; `--once` has one sample. hogtop keeps no history across runs, so it never says how long a stack has been idle, only how long it has been up. | yellow |
+| `<N> workers` | A heavy command with more processes than the default budget, one point per `CORES_PER_POINT` (4) cores. N counts the processes besides the command's root. Compose stacks get no workers note: a database's processes are not workers. | yellow |
+
+### Width
+
+`--once` takes the terminal's width, or 100 columns when stdout is not a terminal. Below `AGE_FROM_WIDTH` (80 columns) the AGE column goes, and below `MEM_FROM_WIDTH` (70) MEM goes too. A name too long for its column ends in `…`. No line is wider than the screen, measured in terminal cells, and no row wraps.
+
+### Queue panel
+
+Holders come first as `running`, then waiters in the order admission takes them, person before agent and then by ticket, the first one as `next`, then kept places as `kept`, with the time left before each expires. The columns are the state, `you` or the agent's kind, the worktree, the command (a holder's record keeps only the tool's name), the points, and the time waited or run. The panel is hidden when nothing is held, waiting or kept.
+
+The view only reads the queue. `queue::read_line` takes `state.lock` shared, only while it reads the records, so no pass runs meanwhile, and it writes no file. Dead and damaged records stay for the next pass to remove, and a queue folder that no call has made is not created.
+
+### Keys
+
+| Key | Does |
+| --- | --- |
+| `q`, Esc | Quit. Esc first closes an open pane. |
+| ↑ ↓, `j` `k` | Select a row. |
+| Enter | Open or close the details of the selected row: the process chain from the agent down to the workload's root (`claude → zsh → pnpm → nx → vitest`), its cwd and command line, the member pids or containers, and the queue holder of a queued workload. |
+| `s` | Sort by CPU or by memory. |
+| `?` | Help. |
+
+Nothing in v0.1 changes the machine.
+
+### Live loop
+
+The live view samples with `observe::Observer` once a second. The first sample waits `SAMPLE_WINDOW`, the later ones use the second since the last. A key redraws at once, and so does a resize. The terminal is restored on quit, on an error, and on a panic. Without a terminal, `hogtop` exits 125 and points to `--once`. On a 10-core Mac with 741 processes and 2 to 4 containers, at a load between 32 and 65, the live view used 1.4% and 1.6% of one core in two 60-second runs.
+
+### JSON
+
+`hogtop --once --json` prints one document. Numbers are raw, with units in the field names. A change that renames or removes a field raises `version`.
+
+| Field | Meaning |
+| --- | --- |
+| `version` | `1`. |
+| `at_unix_ms` | When the sample was taken. |
+| `machine` | `cores`, `load_1m`, `cpu_percent_of_machine`, `memory_used_bytes`, `memory_total_bytes`, `swap_used_bytes`, `swap_total_bytes`. |
+| `docker` | `reached`. When true, `engine`, `socket` and `containers`; when false, `reason`. |
+| `queue` | `read`. When true, `used_points`, `budget_points`, `waiting` and `rows`; when false, `reason`. |
+| `queue.rows[]` | `state` (`running`, `next`, `waiting`, `kept`), `ticket`, `class` (`person`, `agent`), `agent_kind`, `worktree`, `worktree_name`, `command`, `cwd` (null for a holder), `points`, `since_unix_ms`, `elapsed_seconds` (waited or run), `kept_until_unix_ms`. |
+| `sessions[]` | The rows of the session tree, sorted by CPU, quiet sessions left out. `kind` (an agent kind, or `you`), `pid` (null for `you`), `worktree`, `worktree_name`, `cpu_percent`, `resident_bytes`, `processes`, `workloads`, and `other` (`cpu_percent`, `resident_bytes`, `processes`, or null). |
+| `sessions[].workloads[]` | `label`, `worktree`, `worktree_name`, `cpu_percent`, `resident_bytes`, `processes`, `age_seconds`, `notes`, `via_pid`, `holder` (`ticket`, `points`, `held_since_unix_ms`, or null), `pids`. |
+| `stacks[]` | `project`, `worktree`, `worktree_name`, `cpu_percent`, `resident_bytes`, `processes`, `age_seconds`, `notes`, `containers` (ids). |
+| `notes[]` | `{"note": "skipped-queue"}`, `{"note": "queued"}`, `{"note": "idle", "up_seconds": N}`, `{"note": "workers", "workers": N}`. |
+| `quiet` | `sessions`, `cpu_percent`, `resident_bytes`, `processes`. |
+| `unowned` | `cpu_percent`, `resident_bytes`, `processes`. |
+
+`cpu_percent` is percent of one core, so a workload on four busy cores reads 400. `cpu_percent_of_machine` is percent of all cores.
+
 ## Scope of v0.1
 
 v0.1 has the view and a plain queue.
 
-- **In v0.1.** The live view and `--once --json` on macOS and Linux. Owners for Claude Code, Codex, and opencode sessions, for worktrees, and for Compose projects. The view marks idle stacks, work that skipped the queue, and runs with many workers. `hogtop -- <command>` with budget points, nesting, `--max-wait`, worker variables, and priority for a person's commands. The view only reads in v0.1.
+- **In v0.1.**
+  - [x] The live view, `--once` and `--once --json` on macOS and Linux.
+  - [x] Owners for Claude Code, Codex, and opencode sessions, for worktrees, and for Compose projects.
+  - [x] The view marks idle stacks, work that skipped the queue, and runs with many workers.
+  - [x] `hogtop -- <command>` with budget points, nesting, `--max-wait`, worker variables, and priority for a person's commands.
+  - [x] The view only reads.
 - **In v0.2.** `hold --while` and `hold --compose`, a memory and swap gate, `hogtop init` with agent hooks, a key in the view that stops an idle Compose stack after the person confirms, and Windows.
 - **Later.** A measure class that waits for an empty machine.
 
@@ -213,4 +314,5 @@ v0.1.0 is published to crates.io and npm, with GitHub Releases and the Homebrew 
 - `tests/queue_race.rs` starts 50 jobs on 2 slots and checks that the overlap never exceeds 2. It also kills a holder with `kill -9` and checks that a nested call runs at once.
 - Owner resolution has tests on recorded process trees and container lists. They run without Docker.
 - `tests/observe_docker_live.rs` starts a two-container Compose project on a real engine and checks that the project is one workload under the fixture's worktree. On Linux it also checks that no container process lands in a workload, a session, or the unowned share. It is ignored by default, so a machine without Docker stays green, and runs with `--ignored`. CI runs it on `ubuntu-latest`.
+- The view's rules have tests on a fixture snapshot and queue line, with no terminal: `tests/view_model.rs` for the model, `tests/view_text.rs` for the text at 100 and 60 columns, and `tests/view_live.rs` for the keys, driven through the event loop with a test backend. `tests/view_once.rs` runs `hogtop --once` and `--once --json` as processes, next to a real holder and waiter, and checks that the queue folder is left as it was.
 - `bench/` replays the measurement above with three agent sessions that start test suites together, with and without hogtop. Plain mode starts each suite with one worker per core minus one. Hogtop mode runs each suite behind `hogtop --cost 1`. The default budget decides how many sessions run at once, and `HOGTOP_CPUS` sets each suite's workers. Each worker fills a block of random data and reads it again during the work, so every page is touched. The runner sizes the block from available memory, measured before the release build, so a default run keeps plain mode at about 80% of available memory. `--past-memory` sizes plain mode to 125% of available memory instead, which runs into swap as in the measurement above. It reports each session's wall time by finish order, the peak number of suite workers that ran at once, the memory the suites hold at that peak (the peak worker count times the block size), and the rise in system-wide swap above its value just before the run. The swap rise is the one machine-wide number. A run that reaches its per-run timeout, 900 s by default, is stopped and reported as timed out. For CPU-only work the queue can make the run longer while it lowers the memory the suites hold and the swap rise, and keeps each session's time predictable. The README shows these numbers.
