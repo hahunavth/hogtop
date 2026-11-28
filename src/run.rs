@@ -26,7 +26,9 @@ const FIRST_POLL: Duration = Duration::from_millis(20);
 const LAST_POLL: Duration = Duration::from_millis(250);
 
 const EXIT_MAX_WAIT: u8 = 75;
-const EXIT_HOGTOP_FAILED: u8 = 125;
+/// Every failure of hogtop itself, usage errors included, so it never reads
+/// as a failure of the command.
+pub const EXIT_HOGTOP_FAILED: u8 = 125;
 const EXIT_CANNOT_RUN: u8 = 126;
 const EXIT_NOT_FOUND: u8 = 127;
 

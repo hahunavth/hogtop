@@ -185,6 +185,8 @@ hogtop init                           print setup for the agents found on this m
 
 `hogtop -- <command>` gives the command a worker count through the variables its tools read: `HOGTOP_CPUS`, `VITEST_MAX_WORKERS`, `CARGO_BUILD_JOBS`, and `GOMAXPROCS`. hogtop sets a variable only when the caller has not set it. Environment variables pass through task runners such as `nx`, `pnpm`, and `mise` to the test runner. calmrun 0.6.0 appends `--maxWorkers` instead, so in a test it gave no hint to any command that ran Vitest through `nx`.
 
+`hogtop -- <command>` exits with the code of the command. Its own codes are 75 when `--max-wait` ran out and 125 when hogtop itself failed, so neither reads as a failure of the command. A usage error such as `--max-wait 1m` is a failure of hogtop and exits with 125. `--help` and `--version` exit with 0.
+
 `hogtop -- true` adds less than 20 ms. In the same test, the median was 118 ms for calmrun and 9 ms for heavy. Agents call the wrapper on every heavy command, so the overhead adds up.
 
 ## Scope of v0.1
