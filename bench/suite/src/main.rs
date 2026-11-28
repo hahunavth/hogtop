@@ -116,7 +116,6 @@ fn run_worker(units: u64, memory_mb: u64) -> (f64, f64) {
     checksum ^= buffer_checksum(&buffer);
     let end = now_secs();
 
-    // Without black_box nothing reads the checksum or the buffer, and the compiler drops the work.
     black_box((checksum, &buffer));
     (start, end)
 }
