@@ -6,13 +6,13 @@ use crate::model::{Member, Pid};
 use crate::observe::Proc;
 
 use super::model::{Group, IDLE_CPU_PERCENT, QUIET_CPU_PERCENT, QueueState, View, Who, Work, age};
-use super::text::{RowKey, kind_name};
+use super::text::{RowKey, kind_name, visible};
 
 /// How many processes the chain shows at most, from the workload up.
 const CHAIN_LENGTH: usize = 12;
 
 pub fn details(view: &View, key: &RowKey, processes: &dyn Fn(&[Pid]) -> Vec<Proc>) -> Vec<String> {
-    match key {
+    let lines = match key {
         RowKey::Group(pid) => match group(view, *pid) {
             Some(group) => group_details(view, group, processes),
             None => Vec::new(),
@@ -95,7 +95,8 @@ pub fn details(view: &View, key: &RowKey, processes: &dyn Fn(&[Pid]) -> Vec<Proc
                 lines
             })
             .unwrap_or_default(),
-    }
+    };
+    lines.into_iter().map(|line| visible(&line)).collect()
 }
 
 fn group(view: &View, pid: Option<Pid>) -> Option<&Group> {

@@ -353,6 +353,21 @@ fn a_busy_queue_has_no_rows_and_the_header_says_busy() {
 }
 
 #[test]
+fn json_keeps_control_characters_in_names_and_paths_raw() {
+    let mut snapshot = snapshot();
+    let hostile = "/home/dev/work/app\t\u{1b}[31mred";
+    snapshot.sessions[0].worktree = Some(hogtop::model::Worktree {
+        root: hostile.into(),
+    });
+    let view = view_of(&snapshot, line(), Sort::Cpu);
+    let document = hogtop::view::json::document(&view);
+    let parsed: serde_json::Value = serde_json::from_str(&document).expect("valid JSON");
+    assert_eq!(parsed["sessions"][0]["worktree"], hostile);
+    assert!(!document.contains('\t'), "{document}");
+    assert!(!document.contains('\u{1b}'), "{document}");
+}
+
+#[test]
 fn two_worktrees_with_one_folder_name_show_their_parent_folder() {
     let view = view(Sort::Cpu);
     let claude = agent_group(&view, 100);

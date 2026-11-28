@@ -241,7 +241,7 @@ The NOTE column holds words, never symbols, so it needs no legend. A row with se
 
 ### Width
 
-`--once` takes the terminal's width, or 100 columns when stdout is not a terminal. Below `AGE_FROM_WIDTH` (80 columns) the AGE column goes, and below `MEM_FROM_WIDTH` (70) MEM goes too. A name too long for its column ends in `…`. No line is wider than the screen, measured in terminal cells, and no row wraps.
+`--once` takes the terminal's width, or 100 columns when stdout is not a terminal. Below `AGE_FROM_WIDTH` (80 columns) the AGE column goes, and below `MEM_FROM_WIDTH` (70) MEM goes too. A name too long for its column ends in `…`. No line is wider than the screen, measured in terminal cells, and no row wraps. A control character in a name, an argument or a path shows as `�` before the layout, so it cannot move the cursor or break a column; JSON keeps the raw string.
 
 ### Queue panel
 

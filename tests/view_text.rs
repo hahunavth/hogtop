@@ -1,6 +1,8 @@
 mod view_support;
 
-use hogtop::model::{AgentKind, ComposeProject, Pid, UnixMillis, WaitState, Worktree};
+use hogtop::model::{
+    AgentKind, ComposeProject, Pid, UnixMillis, WaitState, WorkloadKind, Worktree,
+};
 use hogtop::queue::Line;
 use hogtop::view::model::Sort;
 use hogtop::view::plain;
@@ -260,6 +262,33 @@ fn a_session_with_no_workloads_shows_no_other_processes_row() {
         .find(|line| line.starts_with("codex 200"))
         .unwrap();
     assert!(codex.contains("5%") && codex.contains("100M"), "{codex}");
+}
+
+#[test]
+fn control_characters_in_names_and_paths_become_a_placeholder() {
+    let mut snapshot = snapshot();
+    let root = Worktree {
+        root: "/home/dev/work/app\u{1b}[31m\tred\u{7}".into(),
+    };
+    snapshot.sessions[0].worktree = Some(root.clone());
+    for workload in &mut snapshot.workloads {
+        if workload.owner.agent.as_ref().map(|agent| agent.pid) == Some(Pid(100)) {
+            workload.owner.worktree = Some(root.clone());
+            if let WorkloadKind::Command { label, .. } = &mut workload.kind {
+                label.push('\t');
+                label.push('\u{1b}');
+            }
+        }
+    }
+    let text = plain(&screen(&view_of(&snapshot, line(), Sort::Cpu), 100), false);
+    assert!(
+        !text.lines().any(|line| line.chars().any(char::is_control)),
+        "{text:?}"
+    );
+    assert!(text.contains('�'), "{text}");
+    for line in text.lines() {
+        assert!(line.width() <= 100, "{}: {line:?}", line.width());
+    }
 }
 
 #[test]

@@ -3,7 +3,7 @@
 
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-use crate::model::{AgentKind, Bytes, ComposeProject, Pid, Ticket, UnixMillis, Usage};
+use crate::model::{AgentKind, Bytes, ComposeProject, Pid, Ticket, UnixMillis, Usage, Worktree};
 
 use super::model::{Docker, Group, Note, QueueState, QueueSummary, Totals, View, Who, Work, age};
 
@@ -150,7 +150,7 @@ fn engine_line(view: &View, width: usize) -> String {
             "docker: {engine}, {containers} container{}",
             plural(*containers)
         ),
-        Docker::NotReached { reason } => format!("docker: not reached ({reason})"),
+        Docker::NotReached { reason } => format!("docker: not reached ({})", visible(reason)),
     };
     let separator = " · ";
     let room = width.saturating_sub(queue.width() + separator.width());
@@ -250,10 +250,10 @@ fn table(view: &View, out: &mut Out) {
             let name = match &stack.worktree {
                 Some(worktree) => format!(
                     "  {} · {}",
-                    stack.project.0,
-                    view.worktree_name(Some(worktree))
+                    visible(&stack.project.0),
+                    worktree_label(view, Some(worktree))
                 ),
-                None => format!("  {}", stack.project.0),
+                None => format!("  {}", visible(&stack.project.0)),
             };
             let lines = columns.cells(&name, Some(stack.totals), Some(stack.age_ms), &stack.notes);
             out.row(RowKey::Stack(stack.project.clone()), lines);
@@ -295,7 +295,7 @@ fn group_rows(view: &View, group: &Group, columns: &Columns, out: &mut Out) {
             "{} {}  {}",
             kind_name(session.kind),
             session.pid.0,
-            view.worktree_name(group.worktree.as_ref())
+            worktree_label(view, group.worktree.as_ref())
         ),
         Who::You => "you".into(),
     };
@@ -330,13 +330,17 @@ fn group_rows(view: &View, group: &Group, columns: &Columns, out: &mut Out) {
 }
 
 fn work_name(view: &View, group: &Group, work: &Work) -> String {
-    let name = format!("  {} ({})", work.label, work.totals.processes);
+    let name = format!("  {} ({})", visible(&work.label), work.totals.processes);
     match &work.worktree {
         Some(worktree) if group.worktree.as_ref() != Some(worktree) => {
-            format!("{name} · {}", view.worktree_name(Some(worktree)))
+            format!("{name} · {}", worktree_label(view, Some(worktree)))
         }
         _ => name,
     }
+}
+
+fn worktree_label(view: &View, worktree: Option<&Worktree>) -> String {
+    visible(view.worktree_name(worktree))
 }
 
 const STATE_WIDTH: usize = 8;
@@ -373,8 +377,8 @@ fn queue(view: &View, out: &mut Out) {
         let text = line(
             state,
             row.agent.map_or("you", kind_name),
-            view.worktree_name(row.worktree.as_ref()),
-            &row.command,
+            &worktree_label(view, row.worktree.as_ref()),
+            &visible(&row.command),
             &row.points.to_string(),
             &wait,
         );
@@ -435,6 +439,22 @@ fn usage(usage: Usage) -> String {
         format!("{total:.0}")
     };
     format!("{:.1}/{total}G", usage.used.0 as f64 / GIB)
+}
+
+const CONTROL: char = '�';
+
+/// The text with every control character replaced, so a name, an argument or
+/// a path cannot move the cursor or break a column.
+pub fn visible(text: &str) -> String {
+    text.chars()
+        .map(|character| {
+            if character.is_control() {
+                CONTROL
+            } else {
+                character
+            }
+        })
+        .collect()
 }
 
 /// Cuts the text to the width, ending in `…` when it was cut.
