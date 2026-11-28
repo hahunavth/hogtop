@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1](https://github.com/hahunavth/hogtop/compare/v0.1.0...v0.1.1) (2026-11-28)
+
+
+### Bug Fixes
+
+* **release:** publish the npm tarball by its path ([74328cf](https://github.com/hahunavth/hogtop/commit/74328cf3deecab4d708ce1cd36a4b02168344b85))
+
 ## 0.1.0 (2026-11-28)
 
 
