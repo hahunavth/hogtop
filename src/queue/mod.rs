@@ -286,7 +286,10 @@ impl Snapshot {
 }
 
 fn lost(ticket: Ticket) -> anyhow::Error {
-    anyhow::anyhow!("the queue lost ticket {}", ticket.0)
+    anyhow::anyhow!(
+        "the queue lost ticket {}: its record was removed or damaged; run the command again",
+        ticket.0
+    )
 }
 
 fn live_set(snapshot: &Snapshot) -> HashSet<Ticket> {
@@ -369,7 +372,10 @@ mod tests {
         let error = queue
             .pass(&locked, &snapshot, &mut place, UnixMillis(10))
             .expect_err("the place lost its record");
-        assert_eq!(format!("{error:#}"), "the queue lost ticket 0");
+        assert_eq!(
+            format!("{error:#}"),
+            "the queue lost ticket 0: its record was removed or damaged; run the command again"
+        );
 
         let after = locked.read().expect("a second read");
         assert_eq!(after.waiters().count(), 1, "the other record is untouched");
