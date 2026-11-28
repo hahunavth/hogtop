@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::model::{
-    AgentKind, AgentSession, Bytes, ComposeProject, Cores, DockerReach, Label, Member, Pid, Sample,
-    Snapshot, Ticket, UnixMillis, Usage, WaitState, Waiter, WorkloadKind, Worktree,
+    AgentKind, AgentSession, Bytes, ComposeProject, DockerReach, Label, Member, Pid, Sample,
+    Snapshot, Ticket, UnixMillis, Usage, Waiter, WorkloadKind, Worktree,
 };
 use crate::queue::{Line, Reading, place_in_line};
 
@@ -17,9 +17,6 @@ pub const QUIET_CPU_PERCENT: f32 = 1.0;
 
 /// A Compose stack under this CPU, in percent of one core, is idle.
 pub const IDLE_CPU_PERCENT: f32 = 1.0;
-
-/// The default budget is one point per this many cores.
-pub const CORES_PER_POINT: u32 = 4;
 
 /// A command gets a workers note when it has more workers than one per this
 /// many cores. A worker is a process besides the command's root.
@@ -46,7 +43,6 @@ pub struct Inputs<'a> {
     pub snapshot: &'a Snapshot,
     /// The queue's line, or why it could not be read.
     pub queue: &'a Result<Reading, String>,
-    pub now: UnixMillis,
     pub load_1m: f64,
     /// The budget a call from this shell would bring.
     pub budget: u32,
@@ -299,18 +295,14 @@ impl StackCpu {
     }
 }
 
-pub fn default_budget(cores: Cores) -> u32 {
-    ((cores.performance + cores.efficiency) / CORES_PER_POINT).max(1)
-}
-
 pub fn build(inputs: &Inputs) -> View {
     let Inputs {
         snapshot,
         queue,
-        now,
         sort,
         ..
     } = *inputs;
+    let now = snapshot.at;
     let cores = snapshot.machine.cores.performance + snapshot.machine.cores.efficiency;
     let workers_above = cores / CORES_PER_WORKER;
     let (holders, queue_rows, queue_summary) = match queue {
@@ -500,7 +492,7 @@ fn queue_view(line: &Line, now: UnixMillis, own_budget: u32) -> (Vec<QueueRow>, 
     let mut waiting: Vec<_> = line.waiting.iter().collect();
     waiting.sort_by_key(|waiter| place_in_line(waiter));
     let mut kept: Vec<_> = line.kept.iter().collect();
-    kept.sort_by_key(|waiter| place_in_line(waiter));
+    kept.sort_by_key(|kept| place_in_line(&kept.waiter));
 
     let mut rows: Vec<QueueRow> = holders
         .into_iter()
@@ -537,12 +529,11 @@ fn queue_view(line: &Line, now: UnixMillis, own_budget: u32) -> (Vec<QueueRow>, 
         };
         rows.push(waiter_row(waiter, state));
     }
-    for waiter in kept {
-        let until = match waiter.state {
-            WaitState::Kept { until } => until,
-            WaitState::Waiting => now,
-        };
-        rows.push(waiter_row(waiter, QueueState::Kept { until }));
+    for kept in kept {
+        rows.push(waiter_row(
+            &kept.waiter,
+            QueueState::Kept { until: kept.until },
+        ));
     }
     let summary = QueueSummary::Read {
         used: line.holders.iter().map(|holder| holder.points.0).sum(),

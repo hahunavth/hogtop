@@ -50,7 +50,7 @@ pub fn run(request: RunRequest) -> anyhow::Result<ExitCode> {
     let cores = thread::available_parallelism()
         .context("cannot count the cores")?
         .get() as u64;
-    let queue = Queue::new(home, budget(cores)?);
+    let queue = Queue::new(home, BudgetPoints::from_env(cores)?);
     let queued = Request {
         points: request.cost,
         owner: current_owner(),
@@ -100,16 +100,6 @@ pub fn run(request: RunRequest) -> anyhow::Result<ExitCode> {
         (None, Some(signal)) => die_by(signal),
         (None, None) => ExitCode::from(EXIT_HOGTOP_FAILED),
     })
-}
-
-fn budget(cores: u64) -> anyhow::Result<BudgetPoints> {
-    match std::env::var("HOGTOP_BUDGET") {
-        Ok(value) => match value.parse::<u32>() {
-            Ok(points) if points > 0 => Ok(BudgetPoints(points)),
-            _ => anyhow::bail!("HOGTOP_BUDGET must be a whole number above 0, not {value:?}"),
-        },
-        Err(_) => Ok(BudgetPoints((cores / 4).max(1) as u32)),
-    }
 }
 
 fn wait(queue: &Queue, request: &Request, max_wait: Option<Duration>) -> anyhow::Result<Waited> {

@@ -27,7 +27,14 @@ use home::{Locked, Snapshot};
 pub struct Line {
     pub holders: Vec<Holder>,
     pub waiting: Vec<Waiter>,
-    pub kept: Vec<Waiter>,
+    pub kept: Vec<Kept>,
+}
+
+/// A kept place: the waiter record and when its place expires.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Kept {
+    pub waiter: Waiter,
+    pub until: UnixMillis,
 }
 
 /// What one read of the queue found.
@@ -53,7 +60,7 @@ pub fn read_line(now: UnixMillis) -> anyhow::Result<Reading> {
             Record::Holder(holder) if live.contains(&holder.ticket) => line.holders.push(holder),
             Record::Waiter(waiter) => match waiter.state {
                 WaitState::Waiting if live.contains(&waiter.ticket) => line.waiting.push(waiter),
-                WaitState::Kept { until } if until > now => line.kept.push(waiter),
+                WaitState::Kept { until } if until > now => line.kept.push(Kept { waiter, until }),
                 WaitState::Waiting | WaitState::Kept { .. } => {}
             },
             Record::Holder(_) => {}

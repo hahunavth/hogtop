@@ -60,7 +60,7 @@ hogtop starts from the view. The first command needs no setup and shows every he
 Each guarantee has a test that runs in CI on macOS and Linux.
 
 - The view assigns each process and each container to exactly one owner, or it marks the process or container as unowned.
-- The queue never admits more than its budget. The default budget is a quarter of the cores, and `HOGTOP_BUDGET` sets another one. The budget belongs to the machine, so when callers set different budgets, the smallest one among the live callers applies.
+- The queue never admits more than its budget. The default budget is a quarter of the cores, and `HOGTOP_BUDGET` sets another one. The budget belongs to the machine, so when callers set different budgets, the smallest one among the live callers applies. A value of `HOGTOP_BUDGET` that is not a whole number above 0 is a failure of hogtop, with exit 125, from the view and the wrapper alike.
 - A slot stays held until every process of the command has exited. The command's processes inherit the lock file, so the kernel frees the slot only after the last of them exits, including after a `kill -9`. heavy 0.1.2 fails this check. In a test on 2026-11-28, a killed wrapper freed its slot at once while the job kept running outside the cap.
 - A `hogtop` call inside a held slot runs at once, so a nested call never deadlocks.
 - A wait that reaches `--max-wait` exits with code 75 and keeps its place in the line for 10 minutes.

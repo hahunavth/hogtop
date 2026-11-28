@@ -3,7 +3,7 @@ mod view_support;
 use hogtop::model::{
     AgentKind, ComposeProject, Pid, UnixMillis, WaitState, WorkloadKind, Worktree,
 };
-use hogtop::queue::Line;
+use hogtop::queue::{Kept, Line};
 use hogtop::view::model::Sort;
 use hogtop::view::plain;
 use hogtop::view::text::screen;
@@ -204,14 +204,17 @@ fn the_queue_panel_shows_state_class_worktree_command_points_and_time() {
 #[test]
 fn a_kept_place_in_its_last_minute_shows_the_whole_time() {
     let line = Line {
-        kept: vec![waiter(
-            2,
-            owner(None, OTHER_APP_A),
-            "make",
-            WaitState::Kept {
-                until: UnixMillis(NOW.0 + 30_000),
-            },
-        )],
+        kept: vec![Kept {
+            waiter: waiter(
+                2,
+                owner(None, OTHER_APP_A),
+                "make",
+                WaitState::Kept {
+                    until: UnixMillis(NOW.0 + 30_000),
+                },
+            ),
+            until: UnixMillis(NOW.0 + 30_000),
+        }],
         ..Line::default()
     };
     let text = plain(&screen(&view_of(&snapshot(), line, Sort::Cpu), 100), false);

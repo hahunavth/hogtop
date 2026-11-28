@@ -7,15 +7,16 @@ pub mod live;
 pub mod model;
 pub mod text;
 
+use std::cell::RefCell;
 use std::io::{IsTerminal, Write};
 
 use anyhow::bail;
 
 use crate::cli::Format;
-use crate::model::{Pid, Snapshot};
-use crate::observe::{self, Observer, Proc, SAMPLE_WINDOW};
+use crate::model::{BudgetPoints, Pid, Snapshot};
+use crate::observe::{self, Observer, Proc, Processes, SAMPLE_WINDOW};
 use crate::queue::{self, Line, Reading};
-use model::{Inputs, Sort, StackCpu, View, build, default_budget};
+use model::{Inputs, Sort, StackCpu, View, build};
 use text::{Screen, Tone, screen};
 
 /// The width of `--once` when stdout is not a terminal.
@@ -28,7 +29,7 @@ pub fn live() -> anyhow::Result<()> {
     }
     let mut observer = Observer::new()?;
     std::thread::sleep(SAMPLE_WINDOW.max(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL));
-    let mut sampler = Sampler::new(observer.observe());
+    let mut sampler = Sampler::new(observer.observe())?;
     sampler.observer = Some(observer);
     let mut app = live::App::new(sampler, color_allowed());
     live::catch_termination();
@@ -49,7 +50,7 @@ pub fn live() -> anyhow::Result<()> {
 
 /// Prints one sample.
 pub fn once(format: Format) -> anyhow::Result<()> {
-    let view = Sampler::new(observe::sample()?).view(Sort::Cpu);
+    let view = Sampler::new(observe::sample()?)?.view(Sort::Cpu);
     let mut stdout = std::io::stdout().lock();
     match format {
         Format::Json => writeln!(stdout, "{}", json::document(&view))?,
@@ -100,20 +101,25 @@ struct Sampler {
     snapshot: Snapshot,
     queue: Result<Reading, String>,
     load_1m: f64,
+    budget: BudgetPoints,
     stack_cpu: StackCpu,
+    processes: RefCell<Processes>,
 }
 
 impl Sampler {
-    fn new(snapshot: Snapshot) -> Self {
+    fn new(snapshot: Snapshot) -> anyhow::Result<Self> {
+        let cores = snapshot.machine.cores.performance + snapshot.machine.cores.efficiency;
         let mut sampler = Self {
             observer: None,
             queue: Ok(Reading::Line(Line::default())),
             load_1m: 0.0,
+            budget: BudgetPoints::from_env(u64::from(cores))?,
             stack_cpu: StackCpu::default(),
+            processes: RefCell::new(Processes::new()),
             snapshot,
         };
         sampler.read_beside();
-        sampler
+        Ok(sampler)
     }
 
     fn read_beside(&mut self) {
@@ -123,17 +129,11 @@ impl Sampler {
     }
 
     fn view(&self, sort: Sort) -> View {
-        let budget = std::env::var("HOGTOP_BUDGET")
-            .ok()
-            .and_then(|value| value.parse().ok())
-            .filter(|points| *points > 0)
-            .unwrap_or_else(|| default_budget(self.snapshot.machine.cores));
         build(&Inputs {
             snapshot: &self.snapshot,
             queue: &self.queue,
-            now: self.snapshot.at,
             load_1m: self.load_1m,
-            budget,
+            budget: self.budget.0,
             sort,
             stack_cpu: &self.stack_cpu,
         })
@@ -154,6 +154,6 @@ impl live::Source for Sampler {
     }
 
     fn processes(&self, pids: &[Pid]) -> Vec<Proc> {
-        observe::processes(pids)
+        self.processes.borrow_mut().of(pids)
     }
 }

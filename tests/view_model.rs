@@ -209,7 +209,6 @@ fn demo_notes(snapshot: &hogtop::model::Snapshot, stack_cpu: &StackCpu) -> Vec<N
     let view = build(&Inputs {
         snapshot,
         queue: &Ok(Reading::Line(Line::default())),
-        now: NOW,
         load_1m: 1.0,
         budget: 2,
         sort: Sort::Cpu,
@@ -337,7 +336,6 @@ fn a_busy_queue_has_no_rows_and_the_header_says_busy() {
     let view = build(&Inputs {
         snapshot: &snapshot(),
         queue: &Ok(Reading::Busy),
-        now: NOW,
         load_1m: 1.0,
         budget: 2,
         sort: Sort::Cpu,

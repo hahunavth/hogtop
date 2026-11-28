@@ -144,14 +144,7 @@ fn work_details(
         age(work.age_ms),
         view.worktree_name(work.worktree.as_ref().or(group.worktree.as_ref())),
     )];
-    let member_pids: Vec<Pid> = work
-        .members
-        .iter()
-        .filter_map(|member| match member {
-            Member::Process(pid) => Some(*pid),
-            Member::Container(_) => None,
-        })
-        .collect();
+    let member_pids: Vec<Pid> = work.members.iter().filter_map(Member::as_process).collect();
     let members = processes(&member_pids);
     let inside: HashSet<Pid> = members.iter().map(|process| process.pid).collect();
     let root = members
@@ -227,10 +220,8 @@ fn field(name: &str, value: &str) -> String {
 fn pids(members: &[Member]) -> String {
     members
         .iter()
-        .filter_map(|member| match member {
-            Member::Process(pid) => Some(pid.0.to_string()),
-            Member::Container(_) => None,
-        })
+        .filter_map(Member::as_process)
+        .map(|pid| pid.0.to_string())
         .collect::<Vec<_>>()
         .join(" ")
 }
@@ -238,10 +229,8 @@ fn pids(members: &[Member]) -> String {
 fn containers(members: &[Member]) -> String {
     members
         .iter()
-        .filter_map(|member| match member {
-            Member::Container(id) => Some(id.0.chars().take(12).collect::<String>()),
-            Member::Process(_) => None,
-        })
+        .filter_map(Member::as_container)
+        .map(|id| id.0.chars().take(12).collect::<String>())
         .collect::<Vec<_>>()
         .join(" ")
 }

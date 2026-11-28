@@ -301,10 +301,8 @@ fn workload(view: &View, work: &Work) -> WorkloadDoc {
         pids: work
             .members
             .iter()
-            .filter_map(|member| match member {
-                Member::Process(pid) => Some(pid.0),
-                Member::Container(_) => None,
-            })
+            .filter_map(Member::as_process)
+            .map(|pid| pid.0)
             .collect(),
     }
 }
@@ -321,10 +319,8 @@ fn stack_doc(view: &View, stack: &Stack) -> StackDoc {
         containers: stack
             .members
             .iter()
-            .filter_map(|member| match member {
-                Member::Container(id) => Some(id.0.clone()),
-                Member::Process(_) => None,
-            })
+            .filter_map(Member::as_container)
+            .map(|id| id.0.clone())
             .collect(),
     }
 }

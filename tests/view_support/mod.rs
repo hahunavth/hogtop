@@ -8,7 +8,7 @@ use hogtop::model::{
     Snapshot, Ticket, UnixMillis, UnownedShare, Usage, WaitState, Waiter, Workload, WorkloadKind,
     Worktree,
 };
-use hogtop::queue::{Line, Reading};
+use hogtop::queue::{Kept, Line, Reading};
 use hogtop::view::model::{Inputs, Sort, StackCpu, View, build};
 
 pub const NOW: UnixMillis = UnixMillis(1_800_000_000_000);
@@ -247,14 +247,17 @@ pub fn line() -> Line {
             waiter(5, person(), "pnpm build", WaitState::Waiting),
             waiter(4, agent(), "cargo build", WaitState::Waiting),
         ],
-        kept: vec![waiter(
-            2,
-            owner(None, OTHER_APP_A),
-            "make",
-            WaitState::Kept {
-                until: UnixMillis(NOW.0 + 300_000),
-            },
-        )],
+        kept: vec![Kept {
+            waiter: waiter(
+                2,
+                owner(None, OTHER_APP_A),
+                "make",
+                WaitState::Kept {
+                    until: UnixMillis(NOW.0 + 300_000),
+                },
+            ),
+            until: UnixMillis(NOW.0 + 300_000),
+        }],
     }
 }
 
@@ -264,7 +267,6 @@ pub fn view_of(snapshot: &Snapshot, line: Line, sort: Sort) -> View {
     build(&Inputs {
         snapshot,
         queue: &Ok(Reading::Line(line)),
-        now: NOW,
         load_1m: 12.5,
         budget: 2,
         sort,

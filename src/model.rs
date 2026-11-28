@@ -5,6 +5,9 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+/// The default budget is one point per this many cores.
+pub const CORES_PER_POINT: u64 = 4;
+
 /// A count of bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct Bytes(pub u64);
@@ -29,6 +32,19 @@ impl TryFrom<u32> for BudgetPoints {
         match points {
             0 => Err("budget points start at 1"),
             points => Ok(Self(points)),
+        }
+    }
+}
+
+impl BudgetPoints {
+    /// `HOGTOP_BUDGET`, or the default for a machine with `cores` cores.
+    pub fn from_env(cores: u64) -> anyhow::Result<Self> {
+        match std::env::var("HOGTOP_BUDGET") {
+            Ok(value) => match value.parse::<u32>() {
+                Ok(points) if points > 0 => Ok(BudgetPoints(points)),
+                _ => anyhow::bail!("HOGTOP_BUDGET must be a whole number above 0, not {value:?}"),
+            },
+            Err(_) => Ok(BudgetPoints((cores / CORES_PER_POINT).max(1) as u32)),
         }
     }
 }
@@ -207,6 +223,22 @@ pub enum Label {
 pub enum Member {
     Process(Pid),
     Container(ContainerId),
+}
+
+impl Member {
+    pub fn as_process(&self) -> Option<Pid> {
+        match self {
+            Member::Process(pid) => Some(*pid),
+            Member::Container(_) => None,
+        }
+    }
+
+    pub fn as_container(&self) -> Option<&ContainerId> {
+        match self {
+            Member::Container(id) => Some(id),
+            Member::Process(_) => None,
+        }
+    }
 }
 
 /// The use of one workload at one time.
