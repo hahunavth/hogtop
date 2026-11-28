@@ -129,7 +129,7 @@ fn fake_engine(folder: &Path) -> PathBuf {
             } else if path.starts_with(&format!("/containers/{}", id('a').0)) {
                 json(br#"{"State":{"Status":"running","StartedAt":"2026-11-27T11:55:56.76605371Z"}}"#)
             } else if path.starts_with(&format!("/containers/{}", id('b').0)) {
-                json(br#"{"State":{"Status":"running","StartedAt":"2026-11-27T12:00:00Z"}}"#)
+                json(br#"{"State":{"Status":"running","StartedAt":"2026-11-27T11:50:00Z"}}"#)
             } else if path.starts_with("/containers/") {
                 json(br#"{"State":{"Status":"running","StartedAt":"2026-11-28T09:00:00Z"}}"#)
             } else {
@@ -172,8 +172,9 @@ fn a_compose_project_is_one_workload_owned_by_its_working_dirs_worktree() {
             worktree: worktree(Path::new("/home/dev/work/app-a"))
         }
     );
-    // The project is up since its first container started, not since it was created.
-    assert_eq!(demo.since, UnixMillis(1_795_780_556_766));
+    // The project is up since its earliest container started, the second one
+    // listed, not since it was created.
+    assert_eq!(demo.since, UnixMillis(1_795_780_200_000));
     assert_eq!(
         demo.members,
         vec![Member::Container(id('a')), Member::Container(id('b'))]
