@@ -3,9 +3,14 @@
 
 #![allow(dead_code)]
 
-use std::io::Read;
+use std::ffi::{CStr, CString};
+use std::fs::File;
+use std::io::{Read, Write};
+use std::os::fd::FromRawFd;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
+use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -136,6 +141,13 @@ pub fn finish(child: &mut Child) -> ExitStatus {
     }
 }
 
+/// kill(2): the signal goes to that one process, as an agent sends it.
+pub fn send(child: &Child, signal: libc::c_int) {
+    // SAFETY: kill only reads its arguments.
+    let sent = unsafe { libc::kill(child.id() as libc::pid_t, signal) };
+    assert_eq!(sent, 0, "kill: {}", std::io::Error::last_os_error());
+}
+
 /// `Command::status` with the deadline of `finish`.
 pub fn status(command: &mut Command) -> ExitStatus {
     finish(&mut command.spawn().expect("the command starts"))
@@ -168,4 +180,76 @@ fn drain(mut pipe: impl Read + Send + 'static) -> thread::JoinHandle<Vec<u8>> {
 
 pub fn read(path: &Path) -> String {
     std::fs::read_to_string(path).unwrap_or_default()
+}
+
+/// A pseudo-terminal, as a terminal app opens for its shell.
+pub struct Terminal {
+    master: File,
+    path: CString,
+}
+
+/// `ptsname` returns a static buffer, so two tests must not call it at once.
+static PTSNAME: Mutex<()> = Mutex::new(());
+
+impl Terminal {
+    pub fn open() -> Self {
+        // SAFETY: plain calls on a descriptor this function owns.
+        unsafe {
+            let master = libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC);
+            assert!(
+                master >= 0,
+                "posix_openpt: {}",
+                std::io::Error::last_os_error()
+            );
+            assert_eq!(libc::grantpt(master), 0, "grantpt");
+            assert_eq!(libc::unlockpt(master), 0, "unlockpt");
+            let path = {
+                let _guard = PTSNAME.lock().unwrap();
+                CStr::from_ptr(libc::ptsname(master)).to_owned()
+            };
+            let master = File::from_raw_fd(master);
+            // The terminal echoes what is typed. Nobody reads that echo, and
+            // a session leader would wait at exit until it is read.
+            let mut echo = master.try_clone().expect("a second master descriptor");
+            thread::spawn(move || {
+                let mut sink = [0; 256];
+                while matches!(echo.read(&mut sink), Ok(1..)) {}
+            });
+            Self { master, path }
+        }
+    }
+
+    /// Starts `command` as the leader of a new session, with this terminal as
+    /// its controlling terminal and its stdin, and its process group in the
+    /// foreground, as a shell runs a command typed at the prompt.
+    pub fn spawn(&self, command: &mut Command) -> Child {
+        let path = self.path.clone();
+        // SAFETY: setsid, open, ioctl, dup2 and close are async-signal-safe.
+        unsafe {
+            command.pre_exec(move || {
+                if libc::setsid() < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                let terminal = libc::open(path.as_ptr(), libc::O_RDWR);
+                if terminal < 0 || libc::ioctl(terminal, libc::TIOCSCTTY as _, 0) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                // The command reads the terminal, which also keeps it open.
+                if libc::dup2(terminal, 0) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                libc::close(terminal);
+                Ok(())
+            });
+        }
+        command.spawn().expect("the command starts")
+    }
+
+    /// Types Ctrl-C, which the terminal sends as SIGINT to its foreground
+    /// process group.
+    pub fn press_ctrl_c(&mut self) {
+        self.master
+            .write_all(&[0x03])
+            .expect("the terminal takes Ctrl-C");
+    }
 }

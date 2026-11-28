@@ -1,16 +1,15 @@
 //! The wrapper: worker variables, spawn, signals, exit code.
 
-use std::ffi::c_int;
-use std::io::ErrorKind;
+use std::ffi::{c_int, c_void};
+use std::io::{self, ErrorKind};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::{Child, Command, ExitCode, ExitStatus};
 use std::sync::atomic::{AtomicI32, Ordering};
-use std::thread;
 use std::time::{Duration, Instant};
+use std::{mem, ptr, thread};
 
 use anyhow::Context;
 use rustix::io::{FdFlags, fcntl_setfd};
-use rustix::process::Signal;
 
 use crate::cli::RunRequest;
 use crate::model::BudgetPoints;
@@ -78,8 +77,8 @@ fn wrap(request: RunRequest) -> anyhow::Result<ExitCode> {
     // until the last of them exits, even when this wrapper is killed.
     fcntl_setfd(&place.lock, FdFlags::empty()).context("cannot pass the lock on")?;
 
-    let code = match command.spawn() {
-        Ok(child) => exit_code(wait_forwarding_signals(child)?),
+    let code = match spawn_forwarding_signals(&mut command) {
+        Ok(child) => exit_code(wait_for(child)?),
         Err(error) => not_started(&program, &error),
     };
     drop(place);
@@ -124,26 +123,136 @@ fn wait(
     }
 }
 
+/// Signals the wrapper passes on to the command.
+const FORWARDED: [c_int; 3] = [libc::SIGINT, libc::SIGTERM, libc::SIGHUP];
+
+/// The command's pid while it runs, else 0.
 static CHILD: AtomicI32 = AtomicI32::new(0);
 
-unsafe extern "C" {
-    fn signal(signum: c_int, handler: extern "C" fn(c_int)) -> usize;
+/// Starts the command with the forwarded signals blocked, so one that arrives
+/// while it starts waits for the handler instead of being lost. The handler is
+/// installed only after the spawn: the command must not inherit it, and an
+/// ignored signal would be inherited.
+fn spawn_forwarding_signals(command: &mut Command) -> io::Result<Child> {
+    let forwarded = signal_set(&FORWARDED);
+    // SAFETY: both sets are initialized, and sigprocmask only reads and writes them.
+    let mut previous: libc::sigset_t = unsafe { mem::zeroed() };
+    unsafe { libc::pthread_sigmask(libc::SIG_BLOCK, &forwarded, &mut previous) };
+    // SAFETY: sigprocmask is async-signal-safe.
+    unsafe {
+        command.pre_exec(move || {
+            libc::pthread_sigmask(libc::SIG_SETMASK, &previous, ptr::null_mut());
+            Ok(())
+        })
+    };
+    let spawned = command.spawn();
+    if let Ok(child) = &spawned {
+        CHILD.store(child.id() as i32, Ordering::SeqCst);
+        for signal in FORWARDED {
+            // SAFETY: `forward` is async-signal-safe: it reads atomics and
+            // calls kill, open, tcgetpgrp, getpgid and close.
+            let mut action: libc::sigaction = unsafe { mem::zeroed() };
+            action.sa_sigaction = forward as *const () as libc::sighandler_t;
+            action.sa_flags = libc::SA_SIGINFO | libc::SA_RESTART;
+            unsafe { libc::sigaction(signal, &action, ptr::null_mut()) };
+        }
+    }
+    // SAFETY: `previous` was filled in by the call above.
+    unsafe { libc::pthread_sigmask(libc::SIG_SETMASK, &previous, ptr::null_mut()) };
+    spawned
 }
 
-extern "C" fn forward(signal: c_int) {
-    if let Some(child) = rustix::process::Pid::from_raw(CHILD.load(Ordering::Relaxed)) {
-        // SAFETY: the kernel only delivers valid signal numbers.
-        let _ = rustix::process::kill_process(child, unsafe { Signal::from_raw_unchecked(signal) });
+/// Waits for the command to end, then clears its pid before reaping it. Until
+/// it is reaped the pid stays the command's, so a handler that read it never
+/// signals another process.
+fn wait_for(mut child: Child) -> anyhow::Result<ExitStatus> {
+    // SAFETY: waitid fills in `info`, which is a plain C struct.
+    let mut info: libc::siginfo_t = unsafe { mem::zeroed() };
+    loop {
+        let flags = libc::WEXITED | libc::WNOWAIT;
+        if unsafe { libc::waitid(libc::P_PID, child.id(), &mut info, flags) } == 0 {
+            break;
+        }
+        let error = io::Error::last_os_error();
+        if error.kind() != ErrorKind::Interrupted {
+            return Err(error).context("cannot wait for the command");
+        }
     }
-}
-
-fn wait_forwarding_signals(mut child: Child) -> anyhow::Result<ExitStatus> {
-    CHILD.store(child.id() as i32, Ordering::Relaxed);
-    for forwarded in [Signal::INT, Signal::TERM, Signal::HUP] {
-        // SAFETY: `forward` only reads an atomic and calls kill, both async-signal-safe.
-        unsafe { signal(forwarded.as_raw(), forward) };
-    }
+    CHILD.store(0, Ordering::SeqCst);
     child.wait().context("cannot wait for the command")
+}
+
+extern "C" fn forward(signal: c_int, info: *mut libc::siginfo_t, _context: *mut c_void) {
+    let child = CHILD.load(Ordering::SeqCst);
+    if child <= 0 {
+        return;
+    }
+    let errno = errno();
+    // SAFETY: with SA_SIGINFO the kernel passes a valid siginfo.
+    if sent_to_hogtop_alone(signal, unsafe { &*info }, child) {
+        unsafe { libc::kill(child, signal) };
+    }
+    unsafe { *errno_location() = errno };
+}
+
+/// A signal sent with kill() to hogtop alone. A terminal sends Ctrl-C and its
+/// hangup to the whole foreground process group, the command included, so
+/// forwarding those too would deliver them twice. Vitest, Playwright and
+/// Compose read a second Ctrl-C as "quit now" and skip their cleanup.
+#[cfg(target_os = "linux")]
+fn sent_to_hogtop_alone(_signal: c_int, info: &libc::siginfo_t, _child: c_int) -> bool {
+    info.si_code == libc::SI_USER
+}
+
+/// macOS reports `si_code` 0 for kill() and for the terminal alike, so the
+/// test is whether the terminal reached the command itself: SIGINT and SIGHUP
+/// are not forwarded while the command is in the terminal's foreground
+/// process group.
+#[cfg(not(target_os = "linux"))]
+fn sent_to_hogtop_alone(signal: c_int, _info: &libc::siginfo_t, child: c_int) -> bool {
+    signal == libc::SIGTERM || !in_terminal_foreground(child)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn in_terminal_foreground(child: c_int) -> bool {
+    let flags = libc::O_RDONLY | libc::O_NOCTTY | libc::O_NONBLOCK | libc::O_CLOEXEC;
+    // SAFETY: open, tcgetpgrp, getpgid and close are async-signal-safe.
+    let terminal = unsafe { libc::open(c"/dev/tty".as_ptr(), flags) };
+    if terminal < 0 {
+        return false;
+    }
+    let foreground = unsafe { libc::tcgetpgrp(terminal) };
+    unsafe { libc::close(terminal) };
+    foreground > 0 && foreground == unsafe { libc::getpgid(child) }
+}
+
+fn errno() -> c_int {
+    // SAFETY: the location is the calling thread's errno.
+    unsafe { *errno_location() }
+}
+
+#[cfg(target_os = "linux")]
+fn errno_location() -> *mut c_int {
+    // SAFETY: always valid for the calling thread.
+    unsafe { libc::__errno_location() }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn errno_location() -> *mut c_int {
+    // SAFETY: always valid for the calling thread.
+    unsafe { libc::__error() }
+}
+
+fn signal_set(signals: &[c_int]) -> libc::sigset_t {
+    // SAFETY: sigemptyset initializes the set before sigaddset reads it.
+    unsafe {
+        let mut set: libc::sigset_t = mem::zeroed();
+        libc::sigemptyset(&mut set);
+        for &signal in signals {
+            libc::sigaddset(&mut set, signal);
+        }
+        set
+    }
 }
 
 fn exit_code(status: ExitStatus) -> ExitCode {

@@ -1,11 +1,12 @@
 mod queue_support;
 
+use std::os::unix::process::CommandExt;
 use std::process::Output;
 
 use hogtop::model::Pid;
 use hogtop::queue::Record;
 
-use queue_support::{TestQueue, finish, output, read, status};
+use queue_support::{TestQueue, finish, output, read, send, status};
 
 fn stdout(output: &Output) -> String {
     String::from_utf8_lossy(&output.stdout).trim().to_owned()
@@ -70,23 +71,26 @@ fn hogtop_failing_itself_exits_125() {
 #[test]
 fn signals_to_the_wrapper_reach_the_command() {
     let queue = TestQueue::new(1);
-    for (signal, code) in [("INT", 2), ("TERM", 15), ("HUP", 1)] {
-        let ready = format!("{signal}.ready");
+    for (name, signal, code) in [
+        ("INT", libc::SIGINT, 2),
+        ("TERM", libc::SIGTERM, 15),
+        ("HUP", libc::SIGHUP, 1),
+    ] {
+        let ready = format!("{name}.ready");
         let script = format!(
             "trap 'exit 2' INT; trap 'exit 15' TERM; trap 'exit 1' HUP; \
              touch {ready}; while [ -f {ready} ]; do sleep 0.01; done"
         );
+        // An agent's command, outside the foreground process group of any
+        // terminal.
         let mut wrapper = queue
             .hogtop(&["--", "sh", "-c", &script])
+            .process_group(0)
             .spawn()
             .expect("hogtop starts");
         queue.wait_for_file(&ready);
-        let sent = status(
-            std::process::Command::new("kill")
-                .args([format!("-{signal}"), wrapper.id().to_string()]),
-        );
-        assert!(sent.success());
-        assert_eq!(finish(&mut wrapper).code(), Some(code), "SIG{signal}");
+        send(&wrapper, signal);
+        assert_eq!(finish(&mut wrapper).code(), Some(code), "SIG{name}");
     }
 }
 
@@ -100,13 +104,11 @@ fn a_command_ended_by_a_forwarded_signal_exits_128_plus_it() {
             "-c",
             "touch ready; while [ -f ready ]; do sleep 0.01; done",
         ])
+        .process_group(0)
         .spawn()
         .expect("hogtop starts");
     queue.wait_for_file("ready");
-    let sent = status(
-        std::process::Command::new("kill").args(["-TERM".to_owned(), wrapper.id().to_string()]),
-    );
-    assert!(sent.success());
+    send(&wrapper, libc::SIGTERM);
     assert_eq!(finish(&mut wrapper).code(), Some(128 + 15));
 }
 
