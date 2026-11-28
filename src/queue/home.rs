@@ -33,9 +33,7 @@ impl Home {
     /// refuses a symbolic link, a folder another user owns, and a network file
     /// system.
     pub fn locate() -> anyhow::Result<Self> {
-        let root = std::env::var_os("HOGTOP_HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(default_root);
+        let root = root();
         if let Some(parent) = root.parent() {
             DirBuilder::new()
                 .recursive(true)
@@ -91,39 +89,7 @@ impl Home {
 
 impl Locked<'_> {
     pub fn read(&self) -> anyhow::Result<Snapshot> {
-        let live = self.home.root.join("live");
-        let mut snapshot = Snapshot {
-            records: Vec::new(),
-            locked: HashSet::new(),
-            next_ticket: Ticket(0),
-        };
-        let entries =
-            fs::read_dir(&live).with_context(|| format!("cannot read {}", live.display()))?;
-        for entry in entries {
-            let path = entry?.path();
-            match file_kind(&path) {
-                Some(FileKind::Record(ticket)) => {
-                    snapshot.next_ticket = snapshot.next_ticket.max(Ticket(ticket.0 + 1));
-                    match read_record(&path, ticket) {
-                        Ok((record, locked)) => {
-                            if locked {
-                                snapshot.locked.insert(ticket);
-                            }
-                            snapshot.records.push(record);
-                        }
-                        Err(error) => {
-                            eprintln!("hogtop: dropping {}: {error:#}", path.display());
-                            let _ = fs::remove_file(&path);
-                        }
-                    }
-                }
-                Some(FileKind::Temporary) => {
-                    let _ = fs::remove_file(&path);
-                }
-                None => {}
-            }
-        }
-        Ok(snapshot)
+        read_live(&self.home.root.join("live"), Tidy::Remove)
     }
 
     /// Writes the record to a temporary file, locks and syncs it, and renames
@@ -152,6 +118,61 @@ impl Locked<'_> {
     pub fn remove(&self, ticket: Ticket) {
         let _ = fs::remove_file(self.home.record_path(ticket));
     }
+}
+
+/// Reads the records under a shared lock on `state.lock`, so no pass runs
+/// meanwhile, and changes no file: a damaged record or a temporary file stays
+/// for the next pass to remove. `None` when no pass has run yet.
+pub fn peek() -> anyhow::Result<Option<Snapshot>> {
+    let root = root();
+    let lock = match File::open(root.join("state.lock")) {
+        Ok(lock) => lock,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error).context("cannot open state.lock"),
+    };
+    flock(&lock, FlockOperation::LockShared).context("cannot lock state.lock")?;
+    read_live(&root.join("live"), Tidy::Leave).map(Some)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tidy {
+    Remove,
+    Leave,
+}
+
+fn read_live(live: &Path, tidy: Tidy) -> anyhow::Result<Snapshot> {
+    let mut snapshot = Snapshot {
+        records: Vec::new(),
+        locked: HashSet::new(),
+        next_ticket: Ticket(0),
+    };
+    let entries = fs::read_dir(live).with_context(|| format!("cannot read {}", live.display()))?;
+    for entry in entries {
+        let path = entry?.path();
+        match file_kind(&path) {
+            Some(FileKind::Record(ticket)) => {
+                snapshot.next_ticket = snapshot.next_ticket.max(Ticket(ticket.0 + 1));
+                match read_record(&path, ticket) {
+                    Ok((record, locked)) => {
+                        if locked {
+                            snapshot.locked.insert(ticket);
+                        }
+                        snapshot.records.push(record);
+                    }
+                    Err(error) if tidy == Tidy::Remove => {
+                        eprintln!("hogtop: dropping {}: {error:#}", path.display());
+                        let _ = fs::remove_file(&path);
+                    }
+                    Err(_) => {}
+                }
+            }
+            Some(FileKind::Temporary) if tidy == Tidy::Remove => {
+                let _ = fs::remove_file(&path);
+            }
+            Some(FileKind::Temporary) | None => {}
+        }
+    }
+    Ok(snapshot)
 }
 
 enum FileKind {
@@ -241,6 +262,12 @@ fn network_file_system(found: &libc::statfs) -> Option<&'static str> {
     ["nfs", "smbfs", "afpfs", "webdav"]
         .into_iter()
         .find(|kind| name.to_bytes() == kind.as_bytes())
+}
+
+fn root() -> PathBuf {
+    std::env::var_os("HOGTOP_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(default_root)
 }
 
 fn default_root() -> PathBuf {

@@ -12,12 +12,51 @@ use anyhow::Context;
 use serde::{Deserialize, Serialize};
 
 use crate::model::{
-    BudgetPoints, Holder, Label, Liveness, Owner, Pid, Pool, Ticket, UnixMillis, WaitState, Waiter,
+    BudgetPoints, Class, Holder, Label, Liveness, Owner, Pid, Pool, Ticket, UnixMillis, WaitState,
+    Waiter,
 };
 
 use admission::{Decision, admit};
 pub use home::Home;
 use home::{Locked, Snapshot};
+
+/// The queue as a reader sees it: the live holders, the live waiters, and
+/// the kept places that have not expired. Dead records are left out, not
+/// removed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Line {
+    pub holders: Vec<Holder>,
+    pub waiting: Vec<Waiter>,
+    pub kept: Vec<Waiter>,
+}
+
+/// Reads the line without writing any file. `state.lock` is held, shared,
+/// only while the records are read.
+pub fn read_line(now: UnixMillis) -> anyhow::Result<Line> {
+    let Some(snapshot) = home::peek()? else {
+        return Ok(Line::default());
+    };
+    let live = live_set(&snapshot);
+    let mut line = Line::default();
+    for record in snapshot.records {
+        match record {
+            Record::Holder(holder) if live.contains(&holder.ticket) => line.holders.push(holder),
+            Record::Waiter(waiter) => match waiter.state {
+                WaitState::Waiting if live.contains(&waiter.ticket) => line.waiting.push(waiter),
+                WaitState::Kept { until } if until > now => line.kept.push(waiter),
+                WaitState::Waiting | WaitState::Kept { .. } => {}
+            },
+            Record::Holder(_) => {}
+        }
+    }
+    Ok(line)
+}
+
+/// The order of the line: a person's commands before an agent's, then
+/// arrival.
+pub fn place_in_line(waiter: &Waiter) -> (Class, Ticket) {
+    (waiter.owner.class(), waiter.ticket)
+}
 
 const KEEP_PLACE_FOR: Duration = Duration::from_secs(10 * 60);
 

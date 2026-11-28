@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use crate::model::{BudgetPoints, Ticket, UnixMillis, WaitState};
 
-use super::Record;
+use super::{Record, place_in_line};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Decision {
@@ -46,7 +46,7 @@ pub fn admit(
             Record::Holder(holder) => decisions.push(Decision::Drop(holder.ticket)),
         }
     }
-    line.sort_by_key(|waiter| (waiter.owner.class(), waiter.ticket));
+    line.sort_by_key(|waiter| place_in_line(waiter));
 
     let mut waiting = Vec::new();
     let mut ahead = 0;
