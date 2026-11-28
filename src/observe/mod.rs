@@ -110,25 +110,19 @@ pub fn current_owner() -> Owner {
     }
 }
 
-/// Reads the given processes for a view that shows one row's details, keeping
-/// one process table between reads. A pid that has exited is left out.
+/// Reads the given processes for a view that shows one row's details. A pid
+/// that has exited is left out.
 #[derive(Default)]
-pub struct Processes {
-    system: Option<System>,
-}
+pub struct Processes;
 
 impl Processes {
     pub fn new() -> Self {
-        Self { system: None }
+        Self
     }
 
     pub fn of(&mut self, pids: &[Pid]) -> Vec<Proc> {
-        let system = match &mut self.system {
-            Some(system) => system,
-            None => match System::new() {
-                Ok(system) => self.system.insert(system),
-                Err(_) => return Vec::new(),
-            },
+        let Ok(mut system) = System::new() else {
+            return Vec::new();
         };
         let wanted: Vec<sysinfo::Pid> = pids
             .iter()
@@ -136,7 +130,7 @@ impl Processes {
             .collect();
         system.refresh_processes_specifics(
             ProcessesToUpdate::Some(&wanted),
-            false,
+            true,
             process::refresh_kind(),
         );
         wanted

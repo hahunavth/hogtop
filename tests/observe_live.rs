@@ -1,7 +1,7 @@
 use std::time::Instant;
 
-use hogtop::model::{Owner, WorkloadKind};
-use hogtop::observe;
+use hogtop::model::{Owner, Pid, WorkloadKind};
+use hogtop::observe::{self, Processes};
 
 fn owner(owner: &Owner) -> String {
     let agent = owner.agent.as_ref().map_or("-".to_owned(), |agent| {
@@ -82,4 +82,18 @@ fn prints_a_real_snapshot() {
         started.elapsed(),
         owner(&me)
     );
+}
+
+#[test]
+fn an_exited_pid_leaves_the_details_table() {
+    let mut child = std::process::Command::new("sleep")
+        .arg("30")
+        .spawn()
+        .expect("the child starts");
+    let pid = Pid(child.id());
+    let mut processes = Processes::new();
+    assert_eq!(processes.of(&[pid]).len(), 1);
+    child.kill().expect("the child is killed");
+    child.wait().expect("the child is reaped");
+    assert!(processes.of(&[pid]).is_empty());
 }
