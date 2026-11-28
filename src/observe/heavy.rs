@@ -104,7 +104,7 @@ pub const HEAVY: &[HeavyRow] = &[
 /// The label of the heavy command this process runs, if it runs one. hogtop
 /// itself never is one, even when it runs `hogtop -- vitest` as a script.
 pub fn heavy_label(process: &Proc) -> Option<&'static str> {
-    if process.executables().any(|name| name == HOGTOP) {
+    if process.runs_as(HOGTOP) {
         return None;
     }
     HEAVY
@@ -118,31 +118,30 @@ const HOGTOP: &str = "hogtop";
 /// Whether this process is `hogtop -- <cmd>`: the file name of its `argv[0]`
 /// is `hogtop`, and `--` is among its arguments.
 pub fn queue_wrapper(process: &Proc) -> bool {
-    process.invoked_as() == HOGTOP && process.argv.iter().skip(1).any(|arg| arg == "--")
+    process.invoked_as() == HOGTOP && process.args().any(|arg| arg == "--")
 }
 
 impl Matches {
     fn matches(&self, process: &Proc) -> bool {
-        let runs_as = |name: &str| process.executables().any(|it| it == name);
-        let args = || process.argv.iter().skip(1).map(String::as_str);
         match self {
-            Matches::Executable(names) => names.iter().any(|name| runs_as(name)),
+            Matches::Executable(names) => names.iter().any(|name| process.runs_as(name)),
             Matches::Script(names) => {
                 process.interpreted()
-                    && args().any(|arg| {
+                    && process.args().any(|arg| {
                         arg.split('/').any(|segment| {
                             names.contains(&segment) || names.contains(&stem(segment))
                         })
                     })
             }
             Matches::Subcommand(executable, subcommands) => {
-                runs_as(executable)
-                    && args()
+                process.runs_as(executable)
+                    && process
+                        .args()
                         .find(|arg| !arg.starts_with('-'))
                         .is_some_and(|arg| subcommands.contains(&arg))
             }
             Matches::Argument(executable, wanted) => {
-                runs_as(executable) && args().any(|arg| wanted.contains(&arg))
+                process.runs_as(executable) && process.args().any(|arg| wanted.contains(&arg))
             }
         }
     }

@@ -37,6 +37,6 @@ pub const AGENTS: &[AgentRow] = &[
 pub fn agent_kind(process: &Proc) -> Option<AgentKind> {
     AGENTS
         .iter()
-        .find(|row| process.executables().any(|name| name == row.executable))
+        .find(|row| process.runs_as(row.executable))
         .map(|row| row.kind)
 }

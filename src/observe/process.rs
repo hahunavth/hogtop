@@ -44,6 +44,16 @@ impl Proc {
         std::iter::once(self.invoked_as()).chain(script)
     }
 
+    /// Whether `name` is one of [`Proc::executables`].
+    pub fn runs_as(&self, name: &str) -> bool {
+        self.executables().any(|it| it == name)
+    }
+
+    /// The arguments after `argv[0]`.
+    pub fn args(&self) -> impl Iterator<Item = &str> {
+        self.argv.iter().skip(1).map(String::as_str)
+    }
+
     /// Whether the process is a script interpreter, so its arguments name the program.
     pub fn interpreted(&self) -> bool {
         let name = self.invoked_as();

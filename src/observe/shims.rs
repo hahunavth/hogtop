@@ -24,10 +24,8 @@ pub const SHIMS: &[ShimRow] = &[
 
 /// The id of the container this process runs, if it is a runtime shim.
 pub fn shim_container(process: &Proc) -> Option<&str> {
-    let row = SHIMS
-        .iter()
-        .find(|row| process.executables().any(|name| name == row.executable))?;
-    let mut args = process.argv.iter().skip(1).map(String::as_str);
+    let row = SHIMS.iter().find(|row| process.runs_as(row.executable))?;
+    let mut args = process.args();
     while let Some(arg) = args.next() {
         let (flag, inline) = match arg.split_once('=') {
             Some((flag, value)) => (flag, Some(value)),
