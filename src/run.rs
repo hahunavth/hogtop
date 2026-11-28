@@ -202,8 +202,9 @@ extern "C" fn forward(signal: c_int, info: *mut libc::siginfo_t, _context: *mut 
     if child <= 0 {
         return;
     }
-    let errno = errno();
-    // SAFETY: with SA_SIGINFO the kernel passes a valid siginfo.
+    // SAFETY: the location is the calling thread's errno, and with SA_SIGINFO
+    // the kernel passes a valid siginfo.
+    let errno = unsafe { *errno_location() };
     if sent_to_hogtop_alone(signal, unsafe { &*info }, child) {
         unsafe { libc::kill(child, signal) };
     }
@@ -239,11 +240,6 @@ fn in_terminal_foreground(child: c_int) -> bool {
     let foreground = unsafe { libc::tcgetpgrp(terminal) };
     unsafe { libc::close(terminal) };
     foreground > 0 && foreground == unsafe { libc::getpgid(child) }
-}
-
-fn errno() -> c_int {
-    // SAFETY: the location is the calling thread's errno.
-    unsafe { *errno_location() }
 }
 
 #[cfg(target_os = "linux")]
