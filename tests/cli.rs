@@ -20,12 +20,10 @@ fn help_lists_every_v0_1_command() {
 }
 
 #[test]
-fn each_command_reports_not_implemented_with_exit_code_125() {
-    for args in [&[][..], &["--once"], &["--once", "--json"]] {
-        let output = hogtop(args);
-        assert_eq!(output.status.code(), Some(125), "{args:?}");
-        assert!(stderr(&output).contains("not implemented yet"), "{args:?}");
-    }
+fn the_live_view_reports_not_implemented_with_exit_code_125() {
+    let output = hogtop(&[]);
+    assert_eq!(output.status.code(), Some(125));
+    assert!(stderr(&output).contains("not implemented yet"));
 }
 
 #[test]
